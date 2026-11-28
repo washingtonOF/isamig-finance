@@ -1,6 +1,8 @@
 name: Cora - Importacao historica
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "13,43 * * * *"
   push:
     branches: [main]
     paths: ['.github/workflows/cora-history.yml']
@@ -22,7 +24,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           CORA_ENV: production
-          CORA_CURRENT_ONLY: "1"
+          CORA_RECENT_MONTHS: "3"
           CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
           CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
           CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}

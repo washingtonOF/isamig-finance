@@ -118,8 +118,15 @@ service cloud.firestore {
    allow get: if master() || approved();
    allow list, write: if false;
   }
+  function residentFinanceScope(u) {
+   let path = /databases/$(database)/documents/resident_projection_scopes/$(u);
+   return !exists(path) || (
+     get(path).data.get('enabled', true) == true &&
+     get(path).data.get('authorizedUid', request.auth.uid) == request.auth.uid
+   );
+  }
   match /finance_units/{u}/months/{period} {
-   allow get: if unitValid(u) && (master() || administrative() || (own(u) && resource.data.paymentSchema == 1 && resource.data.authorizedUid == request.auth.uid));
+   allow get: if unitValid(u) && (master() || administrative() || (own(u) && resource.data.paymentSchema == 1 && resource.data.authorizedUid == request.auth.uid && residentFinanceScope(u)));
    allow list, write: if false;
   }
   match /unit_notices/{u}/messages/{id}/views/{uid} {
