@@ -1,5 +1,5 @@
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,serverTimestamp} from 'firebase/firestore';
+import {doc,getDoc,setDoc,serverTimestamp,collection,getDocs,query,limit} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 const env=await initializeTestEnvironment({projectId:'demo-vinnas',firestore:{rules:readFileSync('firestore.rules','utf8')}});
 try{
@@ -22,6 +22,9 @@ const tests=[
 ['other finance',()=>assertFails(getDoc(doc(a,'finance_units','103','months','2026-11')))],
 ['admin finance denied resident',()=>assertFails(getDoc(doc(a,'finance_admin','2026-11')))],
 ['admin finance allowed',()=>assertSucceeds(getDoc(doc(adm,'finance_admin','2026-11')))],
+['financial history pages allowed to admin',()=>assertSucceeds(getDocs(query(collection(adm,'finance_admin'),limit(100))))],
+['financial history denied to resident',()=>assertFails(getDocs(query(collection(a,'finance_admin'),limit(100))))],
+['financial history requires bounded pages',()=>assertFails(getDocs(collection(adm,'finance_admin')))],
 ['financial write denied admin',()=>assertFails(setDoc(doc(adm,'finance_admin','2026-11'),{statementSchema:2}))],
 ['revoked denied',()=>assertFails(getDoc(doc(rev,'residents','104')))],
 ['anonymous denied',()=>assertFails(getDoc(doc(anon,'residents','102')))],
