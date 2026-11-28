@@ -48,3 +48,28 @@ def test_balanced_statement_does_not_treat_duplicate_candidates_as_settled():
     assert payload["reconciliation"]["status"] == "matched"
     assert payload["creditMatchCounts"] == {"ambiguous": 2}
     assert all("invoiceMatched" not in row for row in payload["statementEntries"])
+
+
+def test_shared_bank_attribution_is_marked_for_review():
+    from hashlib import sha256
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"balance": 0}, "end": {"balance": 100},
+                "entries": [{
+                    "id": "demo-entry", "type": "credit", "amount": 100,
+                    "createdAt": "2026-11-15T12:00:00Z",
+                    "transaction": {"type": "PIX", "description": "Simulado"},
+                }],
+            }
+
+    key = sha256(b"demo-entry").hexdigest()
+    attributes = {key: {"kind": "shared_agreement", "amountCents": 100,
+                        "date": "2026-11-15", "units": ["102", "103"]}}
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=attributes)
+    assert payload["creditMatchCounts"] == {"shared_agreement_review": 1}
+    assert payload["statementEntries"][0]["candidateUnits"] == ["102", "103"]
+    attributes[key]["amountCents"] = 200
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=attributes)
+    assert payload["creditMatchCounts"] == {"unmatched": 1}
