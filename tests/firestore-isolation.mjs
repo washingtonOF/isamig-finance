@@ -1,5 +1,5 @@
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,serverTimestamp} from 'firebase/firestore';
+import {doc,getDoc,setDoc,serverTimestamp,Timestamp} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 const env=await initializeTestEnvironment({projectId:'demo-vinnas',firestore:{rules:readFileSync('firestore.rules','utf8')}});
 try{
@@ -30,6 +30,21 @@ const tests=[
 ['other notice',()=>assertFails(getDoc(doc(a,'unit_notices','103','messages','n1')))],
 ['forged receipt',()=>assertFails(setDoc(doc(a,'unit_notices','102','messages','n1','receipts','b'),{uid:'b',name:'b',confirmedAt:serverTimestamp()}))],
 ['own receipt',()=>assertSucceeds(setDoc(doc(a,'unit_notices','102','messages','n1','receipts','a'),{uid:'a',name:'a',confirmedAt:serverTimestamp()}))],
+['weekly statement quota',async()=>{
+ const quota=doc(a,'resident_statement_quota','a');
+ await assertFails(getDoc(doc(adm,'resident_statement_quota','a')));
+ await assertFails(setDoc(doc(a,'resident_statement_quota','b'),{latest:serverTimestamp(),previous:null}));
+ await assertSucceeds(setDoc(quota,{latest:serverTimestamp(),previous:null}));
+ const first=(await getDoc(quota)).data().latest;
+ await assertFails(setDoc(quota,{latest:serverTimestamp(),previous:null}));
+ await assertSucceeds(setDoc(quota,{latest:serverTimestamp(),previous:first}));
+ const second=(await getDoc(quota)).data().latest;
+ await assertFails(setDoc(quota,{latest:serverTimestamp(),previous:second}));
+ await env.withSecurityRulesDisabled(c=>setDoc(doc(c.firestore(),'resident_statement_quota','a'),{
+  latest:second,previous:Timestamp.fromMillis(Date.now()-8*24*60*60*1000)
+ }));
+ await assertSucceeds(setDoc(quota,{latest:serverTimestamp(),previous:second}));
+}],
 ['audit read denied',()=>assertFails(getDoc(doc(a,'portal_audit','test')))]];
 for(const [name,run] of tests){await run();console.log('PASS',name);}
 }finally{await env.cleanup();}
