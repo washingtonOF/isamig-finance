@@ -1,6 +1,5 @@
 """Read-only Cora balance sync. Reject ambiguous monetary units."""
 import os,json,re
-from decimal import Decimal
 from urllib.error import HTTPError
 from google.oauth2 import service_account
 from google.cloud import firestore
@@ -41,11 +40,10 @@ def main():
     batch=db.batch()
     batch.set(db.collection("finance_admin").document("current_balance"),payload)
     batch.set(db.collection("finance_admin").document("balance_day_"+observed.date().isoformat()),payload)
-    batch.commit()
-    print("Balance synchronized successfully; values omitted.")
     from statement_sync import sync_statement
-    sync_statement(db,client,months=1)
-    print("Current month statement synchronized; values omitted.")
+    sync_statement(db, client, months=1, batch=batch, today=today, expected_closing=cents)
+    batch.commit()
+    print("Balance and current month statement synchronized; values omitted.")
 if __name__=="__main__":
     try: main()
     except Exception as e:
