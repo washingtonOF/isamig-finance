@@ -19,3 +19,6 @@
 - O saldo corrente, o saldo diário e o extrato do mês são gravados juntos após a conferência do saldo final. O workflow de boletos revisita os três meses mais recentes. O perfil individual é atualizado em workflow próprio e pode exibir uma versão anterior durante a atualização.
 - Em boletos, `total` e `paidNominal` representam valores nominais. `paid` representa o valor efetivamente recebido. O extrato registra separadamente o fechamento de saldo e as contagens de créditos conciliados, ambíguos, sem título ou com unidade ainda não atribuída.
 - Um escopo que desabilita uma unidade ou troca seu UID bloqueia a leitura das projeções existentes pelo UID anterior. Documentos legados de unidades sem escopo continuam sujeitos à autorização individual já gravada.
+
+- Acordos compartilhados podem ser registrados pelo serviço autorizado em `statement_attributions`, com chave SHA-256 da entrada bancária e campos `kind: shared_agreement`, `date`, `amountCents` e `units`. A importação só aplica a anotação quando data e valor conferem. Ela mantém o crédito em revisão de rateio.
+- O diagnóstico pontual de Pix requer `DIRECT_PIX_PAYER_NAME` como configuração privada do GitHub antes da execução manual. O histórico de acordos precisa ser migrado e revisado pela administração.

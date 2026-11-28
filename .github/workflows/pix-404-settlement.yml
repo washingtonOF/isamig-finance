@@ -1,18 +1,17 @@
 name: Unit 404 direct Pix settlement
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/pix-404-settlement.yml']
 permissions:
   contents: read
 jobs:
   inspect:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       CORA_ENV: production
+      DIRECT_PIX_PAYER_NAME: ${{ secrets.DIRECT_PIX_PAYER_NAME }}
       CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
       CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
       CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
@@ -41,6 +40,8 @@ jobs:
               info=json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
               if info.get("project_id")!="vinnas-del-mar-finance": raise ValueError("Wrong project")
               db=firestore.Client(project=info["project_id"],credentials=service_account.Credentials.from_service_account_info(info))
+              expected_payer = norm(os.environ.get("DIRECT_PIX_PAYER_NAME", ""))
+              if not expected_payer: raise ValueError("Missing private payer configuration")
               client=CoraClient()
               link=db.collection("unit_payer_links").document("404").get().to_dict() or {}
               payer=link.get("payer")
@@ -56,7 +57,7 @@ jobs:
                   for r in rows:
                       t=r.get("transaction",{})
                       p=t.get("counterParty") or {}
-                      if r.get("type")=="CREDIT" and t.get("type")=="PIX" and r.get("amount")==25000 and isinstance(p.get("name"),str) and norm(p["name"])=="maria f holanda rebonatto" and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal")):
+                      if r.get("type")=="CREDIT" and t.get("type")=="PIX" and r.get("amount")==25000 and isinstance(p.get("name"),str) and norm(p["name"])==expected_payer and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal")):
                           matches.append(r)
                   if len(matches)!=1: raise ValueError("Ambiguous bank receipt")
                   r=matches[0]
