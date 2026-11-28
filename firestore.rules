@@ -118,6 +118,20 @@ service cloud.firestore {
    allow get: if master() || approved();
    allow list, write: if false;
   }
+  match /resident_statement_quota/{uid} {
+   function ownQuota() { return approved() && request.auth.uid == uid; }
+   function validQuota() {
+    return request.resource.data.keys().hasOnly(['latest', 'previous'])
+      && request.resource.data.keys().hasAll(['latest', 'previous'])
+      && request.resource.data.latest == request.time;
+   }
+   allow get: if ownQuota();
+   allow create: if ownQuota() && validQuota() && request.resource.data.previous == null;
+   allow update: if ownQuota() && validQuota()
+     && request.resource.data.previous == resource.data.latest
+     && (resource.data.previous == null || resource.data.previous <= request.time - duration.value(7, 'd'));
+   allow list, delete: if false;
+  }
   match /finance_units/{u}/months/{period} {
    allow get: if unitValid(u) && (master() || administrative() || (own(u) && resource.data.paymentSchema == 1 && resource.data.authorizedUid == request.auth.uid));
    allow list, write: if false;
