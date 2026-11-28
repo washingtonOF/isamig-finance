@@ -15,10 +15,26 @@ await env.withSecurityRulesDisabled(async c=>{
 });
 const ctx=(uid,verified=true)=>env.authenticatedContext(uid,{email:uid+'@example.test',email_verified:verified}).firestore();
 const a=ctx('a'),adm=ctx('adm'),rev=ctx('rev'),anon=env.unauthenticatedContext().firestore();
+async function setScope(data) {
+ return env.withSecurityRulesDisabled(c =>
+  setDoc(doc(c.firestore(),'resident_projection_scopes','102'),data));
+}
 const tests=[
 ['own resident',()=>assertSucceeds(getDoc(doc(a,'residents','102')))],
 ['other resident',()=>assertFails(getDoc(doc(a,'residents','103')))],
 ['own finance',()=>assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')))],
+['disabled finance scope denies an existing projection',async()=>{
+ await setScope({enabled:false,authorizedUid:'a'});
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
+['reassigned finance scope denies a previous UID',async()=>{
+ await setScope({enabled:true,authorizedUid:'b'});
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
+['re-enabled finance scope allows the current UID',async()=>{
+ await setScope({enabled:true,authorizedUid:'a'});
+ await assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
 ['other finance',()=>assertFails(getDoc(doc(a,'finance_units','103','months','2026-11')))],
 ['admin finance denied resident',()=>assertFails(getDoc(doc(a,'finance_admin','2026-11')))],
 ['admin finance allowed',()=>assertSucceeds(getDoc(doc(adm,'finance_admin','2026-11')))],
