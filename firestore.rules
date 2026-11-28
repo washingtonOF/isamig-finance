@@ -112,7 +112,8 @@ service cloud.firestore {
   }
   match /finance_admin/{period} {
    allow get: if master() || administrative();
-   allow list, write: if false;
+   allow list: if (master() || administrative()) && request.query.limit <= 100;
+   allow write: if false;
   }
   match /finance_public/{period} {
    allow get: if master() || approved();
