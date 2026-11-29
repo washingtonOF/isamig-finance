@@ -1,6 +1,11 @@
 name: Resident projection - verified units
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'resident_projection_sync.py'
+      - '.github/workflows/resident-projection-pilot.yml'
   schedule:
     - cron: '7,27,47 * * * *'
 permissions:
