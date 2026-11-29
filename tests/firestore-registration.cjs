@@ -53,6 +53,8 @@ const fs=require('node:fs');
  await assertFails(getDoc(doc(resident,'registration_auth_inventory','resident')));
  await assertSucceeds(setDoc(doc(master,'users','resident'),{status:'revoked'},{merge:true}));
  await assertFails(getDoc(doc(resident,'finance_units','302','months','2026-11')));
+ await assertSucceeds(setDoc(doc(master,'resident_statement_quota','master'),{latest:serverTimestamp(),previous:null}));
+ await assertFails(setDoc(doc(master,'resident_statement_quota','resident'),{latest:serverTimestamp(),previous:null}));
  console.log('Registration security checks passed');
  }finally{await env.cleanup();}
 })().catch(e=>{console.error(e);process.exitCode=1});
