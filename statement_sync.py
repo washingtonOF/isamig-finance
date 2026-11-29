@@ -94,12 +94,23 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
         if not entry:
             continue
         units = entry.get("units")
-        if (entry.get("amountCents") == row["amountCents"] and entry.get("date") == row["date"]
-                and isinstance(units, list) and all(isinstance(unit, str) and unit in RESIDENT_UNITS for unit in units)
-                and len(set(units)) > 1 and entry.get("kind") == "shared_agreement"):
-            row["candidateUnits"] = sorted(set(units))
+        valid_identity = (
+            entry.get("amountCents") == row["amountCents"]
+            and entry.get("date") == row["date"]
+            and isinstance(units, list)
+            and all(isinstance(unit, str) and unit in RESIDENT_UNITS for unit in units)
+            and len(set(units)) == len(units)
+        )
+        if valid_identity and len(units) > 1 and entry.get("kind") == "shared_agreement":
+            row["candidateUnits"] = sorted(units)
             row["attributionKind"] = "shared_agreement"
             row["matchStatus"] = "shared_agreement_review"
+        elif (valid_identity and units == ["404"] and entry.get("kind") == "direct_pix_settlement"
+              and entry.get("status") == "paid" and entry.get("receiptKey") == key
+              and isinstance(entry.get("invoiceId"), str) and entry.get("invoiceId")):
+            row["candidateUnits"] = ["404"]
+            row["attributionKind"] = "direct_pix_settlement"
+            row["matchStatus"] = "direct_pix_settled"
             row.pop("invoiceMatched", None)
     match_counts = Counter(row["matchStatus"] for row in rows if row["type"] == "credit")
     if len(rows)>700: raise ValueError("Document size guard")
