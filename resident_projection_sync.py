@@ -66,6 +66,20 @@ def sync(db, auth, confirmed_from, month, unit="102"):
         links={s.id:s.to_dict() for s in db.collection("unit_payer_links").stream(transaction=transaction)}
         invoices=[s.to_dict() for s in db.collection("cora_invoice_private").where("payer","==",links[unit]["payer"]).stream(transaction=transaction)]
         payload=project(unit,uid,account,registry,links[unit],links,invoices,month,today,confirmed_from,True)
+        direct_settlement = None
+        if unit == "404":
+            direct_settlement = db.collection("finance_admin").document("direct_pix_404_" + month).get(transaction=transaction).to_dict()
+            if direct_settlement and (
+                direct_settlement.get("schema") != 1
+                or direct_settlement.get("unit") != "404"
+                or direct_settlement.get("period") != month
+                or direct_settlement.get("status") != "paid"
+                or type(direct_settlement.get("amountCents")) is not int
+                or direct_settlement.get("amountCents") < 0
+                or not isinstance(direct_settlement.get("invoiceId"), str)
+                or not isinstance(direct_settlement.get("receiptKey"), str)
+            ):
+                raise ValueError("Invalid direct Pix settlement")
         selected=[row for row in invoices if row.get("payer")==links[unit]["payer"] and str(row.get("due_date","")).startswith(month+"-") and row["due_date"]>=confirmed_from]
         if len(selected)!=len(payload["invoices"]): raise ValueError("Projection mismatch")
         verified_bills=[]
@@ -84,6 +98,15 @@ def sync(db, auth, confirmed_from, month, unit="102"):
             else:
                 bill["status"]=category
             bill["paidDate"]=str(paid_at or "")[:10] if category=="paid" else ""
+            if direct_settlement and direct_settlement.get("invoiceId") == row["id"]:
+                if (direct_settlement.get("amountCents") != row.get("total_amount")
+                        or direct_settlement.get("unit") != unit
+                        or direct_settlement.get("receiptKey") == ""):
+                    raise ValueError("Direct Pix invoice mismatch")
+                bill["status"] = "paid"
+                bill["paidDate"] = direct_settlement["paidDate"]
+                bill["paymentMethod"] = "direct_pix"
+                bill["paymentReference"] = direct_settlement["receiptKey"]
             bill["bankCheckedAt"]=checked_at.isoformat()
             if slip_url and status.upper() in ("OPEN","LATE","OVERDUE") and category in ("pending","overdue"):
                 bill["boletoUrl"]=slip_url
