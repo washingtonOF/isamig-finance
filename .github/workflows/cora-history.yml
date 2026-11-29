@@ -1,6 +1,11 @@
 name: Cora - Importacao historica
 on:
   workflow_dispatch:
+    inputs:
+      boleto_month:
+        description: 'Competência de vencimento (AAAA-MM). Em branco, atualiza as três mais recentes.'
+        required: false
+        type: string
   schedule:
     - cron: "13,43 * * * *"
 permissions:
@@ -23,6 +28,7 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           CORA_ENV: production
           CORA_RECENT_MONTHS: "3"
+          CORA_BILL_MONTH: ${{ inputs.boleto_month }}
           CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
           CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
           CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
