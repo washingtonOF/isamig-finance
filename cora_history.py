@@ -160,7 +160,8 @@ def main():
             })
             batch.commit()
             created = len(candidates)
-            print(period,"boletos",len(rows),"novos pagadores",created,flush=True)
+            available = sum(bool(payload["boletoUrl"]) for payload in invoices.values())
+            print(period,"boletos",len(rows),"novos pagadores",created,"links oficiais",available,flush=True)
         processed_months += 1
         if recent_months and processed_months >= recent_months:
             break
