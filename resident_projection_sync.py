@@ -69,6 +69,8 @@ def sync(db, auth, confirmed_from, month, unit="102"):
         direct_settlement = None
         if unit == "404":
             direct_settlement = db.collection("finance_admin").document("direct_pix_404_" + month).get(transaction=transaction).to_dict()
+            if direct_settlement and direct_settlement.get("status") != "paid":
+                direct_settlement = None
             if direct_settlement and (
                 direct_settlement.get("schema") != 1
                 or direct_settlement.get("unit") != "404"
