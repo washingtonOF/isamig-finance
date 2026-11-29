@@ -52,7 +52,15 @@ jobs:
               invoices=[s.to_dict() for s in db.collection("cora_invoice_private").where("payer","==",payer).stream()]
               pending=[]
               ambiguous=[]
-              for month in range(6,12):
+              nov_ref=db.collection("finance_admin").document("direct_pix_404_2026-11")
+              nov=nov_ref.get().to_dict() or {}
+              if (nov and nov.get("unit")=="404" and nov.get("period")=="2026-11"
+                  and nov.get("source")=="cora_direct_pix" and nov.get("status")=="paid"
+                  and nov.get("amountCents")==25000 and isinstance(nov.get("receiptKey"),str)
+                  and isinstance(nov.get("invoiceId"),str)):
+                  nov_ref.update({"status":"unallocated","unallocatedReason":"No November boleto was included in the AP404 open-boleto reconciliation supplied for this settlement","updatedAt":firestore.SERVER_TIMESTAMP})
+                  print("November Pix retained as unallocated; no November boleto settlement")
+              for month in range(6,11):
                   start=date(2026,month,1)
                   stop=min(date(2026,11,27),(start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1))
                   period=start.strftime("%Y-%m")
