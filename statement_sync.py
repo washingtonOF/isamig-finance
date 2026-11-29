@@ -130,10 +130,23 @@ def sync_statement(db, client, months=12, *, batch=None, today=None, expected_cl
     for i in range(months):
         next_month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
         end=min(today,next_month-timedelta(days=1))
-        payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions)
+        try:
+            payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions)
+        except ValueError as error:
+            known_reasons = {
+                "Unexpected collection schema", "Unexpected page size", "Missing record identity",
+                "Duplicate identity or repeated page", "Invalid pagination continuation",
+                "Pagination limit reached", "Unknown movement", "Missing timezone",
+                "Outside period", "Invalid description", "Document size guard",
+            }
+            reason = str(error)
+            print("Statement validation blocked:", reason if reason in known_reasons else "invalid bank data")
+            raise
         if i == 0 and expected_closing is not None:
-            if payload["reconciliation"]["closingCents"] != expected_closing:
-                raise ValueError("Balance and monthly statement have different closing balances")
+            closing = payload["reconciliation"]["closingCents"]
+            if closing != expected_closing:
+                print("Statement publication blocked:", "closing unavailable" if closing is None else "closing differs from balance")
+                raise ValueError("Balance and monthly statement closing could not be confirmed")
         ref = db.collection("finance_admin").document(month.strftime("%Y-%m"))
         if batch is None:
             ref.set(payload, merge=True)
