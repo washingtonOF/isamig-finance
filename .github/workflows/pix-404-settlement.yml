@@ -1,6 +1,10 @@
 name: Unit 404 direct Pix settlement
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pix-404-settlement.yml'
 permissions:
   contents: read
 jobs:
@@ -11,7 +15,6 @@ jobs:
     env:
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       CORA_ENV: production
-      DIRECT_PIX_PAYER_NAME: ${{ secrets.DIRECT_PIX_PAYER_NAME }}
       CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
       CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
       CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
@@ -35,19 +38,17 @@ jobs:
           from zoneinfo import ZoneInfo
           from google.cloud import firestore
           from google.oauth2 import service_account
-          import os,json,unicodedata,hashlib
+          import os,json,unicodedata,hashlib,re
           def norm(s):
               return " ".join("".join(c for c in unicodedata.normalize("NFD",s.casefold()) if not unicodedata.combining(c)).split())
           try:
               info=json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
               if info.get("project_id")!="vinnas-del-mar-finance": raise ValueError("Wrong project")
               db=firestore.Client(project=info["project_id"],credentials=service_account.Credentials.from_service_account_info(info))
-              expected_payer = norm(os.environ.get("DIRECT_PIX_PAYER_NAME", ""))
-              if not expected_payer: raise ValueError("Missing private payer configuration")
               client=CoraClient()
               link=db.collection("unit_payer_links").document("404").get().to_dict() or {}
-              payer=link.get("payer")
-              if not payer: raise ValueError("Missing unit link")
+              payer=link.get("payer") or link.get("payerKey") or link.get("payerId")
+              if not isinstance(payer,str) or len(payer)!=64: raise ValueError("Invalid unit payer link")
               invoices=[s.to_dict() for s in db.collection("cora_invoice_private").where("payer","==",payer).stream()]
               pending=[]
               for month in range(6,12):
@@ -59,9 +60,15 @@ jobs:
                   for r in rows:
                       t=r.get("transaction",{})
                       p=t.get("counterParty") or {}
-                      if r.get("type")=="CREDIT" and t.get("type")=="PIX" and r.get("amount")==25000 and isinstance(p.get("name"),str) and norm(p["name"])==expected_payer and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal")):
+                      identity="".join(ch for ch in str(p.get("identity") or "") if ch.isdigit())
+                      identity_key=hashlib.sha256(identity.encode()).hexdigest() if len(identity)==11 else None
+                      if (r.get("type")=="CREDIT" and t.get("type")=="PIX" and r.get("amount")==25000
+                          and identity_key==payer
+                          and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal"))):
                           matches.append(r)
-                  if len(matches)!=1: raise ValueError("Ambiguous bank receipt")
+                  if len(matches)!=1:
+                      print("Blocked month",period,"matching receipts",len(matches))
+                      raise ValueError("Bank receipt count mismatch")
                   r=matches[0]
                   stamp=datetime.fromisoformat(r["createdAt"].replace("Z","+00:00"))
                   if stamp.tzinfo is None: raise ValueError("Missing timezone")
@@ -78,8 +85,8 @@ jobs:
                       if re.search(r"condomin",norm(desc)) and set(re.findall(r"\b(?:unidade|apartamento|ap|apto)\s*[:#.-]?\s*(\d{3})\b",norm(desc)))=={"404"}:
                           verified.append((bill,str(detail.get("status","")).upper()))
                   if len(verified)!=1 or verified[0][1] not in ("OPEN","PENDING","LATE","OVERDUE"):
-                      print("Blocked month",period,"verified unit invoices",len(verified))
-                      continue
+                      print("Blocked month",period,"verified unit invoices",len(verified),"eligible status",verified[0][1] if len(verified)==1 else "ambiguous")
+                      raise ValueError("Open AP404 invoice not uniquely verified")
                   bill=verified[0][0]
                   key=hashlib.sha256(r["id"].encode()).hexdigest()
                   pending.append((period,key,{"schema":1,"unit":"404","period":period,"amountCents":25000,"paidDate":day.isoformat(),"source":"cora_direct_pix","status":"paid","invoiceId":bill["id"],"receiptKey":key,"updatedAt":firestore.SERVER_TIMESTAMP}))
