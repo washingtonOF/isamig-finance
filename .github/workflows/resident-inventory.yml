@@ -1,13 +1,11 @@
 name: Resident eligibility inventory
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/resident-inventory.yml']
 permissions:
   contents: read
 jobs:
   inventory:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

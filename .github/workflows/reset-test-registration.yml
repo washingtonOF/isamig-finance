@@ -1,13 +1,11 @@
 name: Reset test registrations
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/reset-test-registration.yml'
 permissions:
   contents: read
 jobs:
   reset:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -16,14 +14,17 @@ jobs:
           python-version: '3.12'
       - run: pip install 'firebase-admin>=6,<8'
       - env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TEST_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_TEST_SERVICE_ACCOUNT }}
+          FIREBASE_TEST_PROJECT_ID: ${{ vars.FIREBASE_TEST_PROJECT_ID }}
         run: |
           python - <<'PY'
           import json, os
           import firebase_admin
           from firebase_admin import auth, credentials, firestore
-          info=json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
-          assert info["project_id"]=="vinnas-del-mar-finance"
+          info=json.loads(os.environ["FIREBASE_TEST_SERVICE_ACCOUNT"])
+          project = os.environ.get("FIREBASE_TEST_PROJECT_ID")
+          if not project or project == "vinnas-del-mar-finance" or info.get("project_id") != project:
+              raise SystemExit("A separate Firebase test project is required")
           firebase_admin.initialize_app(credentials.Certificate(info))
           db=firestore.client()
           for email in ("washington.souza@grupoisamig.com.br","adm.isamig@gmail.com"):

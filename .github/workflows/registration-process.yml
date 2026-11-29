@@ -1,10 +1,6 @@
 name: Registration - Private processing
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/registration-process.yml'
-      - 'registration_auto.py'
   schedule:
     - cron: '*/15 * * * *'
 permissions:
@@ -14,10 +10,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   process:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
