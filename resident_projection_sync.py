@@ -101,10 +101,13 @@ def sync(db, auth, confirmed_from, month, unit="102"):
                 bill["status"]=category
             bill["paidDate"]=str(paid_at or "")[:10] if category=="paid" else ""
             if direct_settlement and direct_settlement.get("invoiceId") == row["id"]:
-                if (direct_settlement.get("amountCents") != row.get("total_amount")
+                if (category != "overdue"
+                        or direct_settlement.get("amountCents") != row.get("total_amount")
                         or direct_settlement.get("unit") != unit
-                        or direct_settlement.get("receiptKey") == ""):
-                    raise ValueError("Direct Pix invoice mismatch")
+                        or direct_settlement.get("receiptKey") == ""
+                        or not isinstance(direct_settlement.get("paidDate"), str)
+                        or len(direct_settlement["paidDate"]) != 10):
+                    raise ValueError("Direct Pix settlement does not match one overdue invoice")
                 bill["status"] = "paid"
                 bill["paidDate"] = direct_settlement["paidDate"]
                 bill["paymentMethod"] = "direct_pix"
@@ -123,32 +126,63 @@ def sync(db, auth, confirmed_from, month, unit="102"):
     write(db.transaction())
 
 def sync_authorized_residents(db, auth, month):
-    """Owner-authorized rollout, retaining identity and unique payer checks."""
-    blocked=0
-    for unit in sorted(RESIDENT_UNITS - {"401","501"}):
+    """Refresh only identity-verified resident projections and report every unit."""
+    refreshed=[]
+    skipped={}
+    blocked=[]
+    for unit in sorted(RESIDENT_UNITS):
+        if unit in ("401","501"):
+            skipped[unit]="shared payer agreement; individual allocation is not authorized"
+            print("Projection skipped:",unit,skipped[unit])
+            continue
         try:
             if unit=="204":
-                uid=auth.get_user_by_email("washington.s.souza@gmail.com").uid
+                identity=auth.get_user_by_email("washington.s.souza@gmail.com")
+                if identity.disabled or not identity.email_verified:
+                    raise ValueError("Master identity is not verified")
+                uid=identity.uid
             else:
-                accounts=[s for s in db.collection("users").where("unit","==",unit).stream() if s.to_dict().get("status")=="approved"]
-                if len(accounts)!=1:
-                    print("Projection skipped:",unit,"account unavailable or ambiguous")
+                registry=db.collection("residents").document(unit).get().to_dict() or {}
+                registry_email=str(registry.get("email","")).strip().lower()
+                if not registry_email:
+                    skipped[unit]="resident registry email missing"
+                    print("Projection skipped:",unit,skipped[unit])
                     continue
-                account=accounts[0].to_dict()
-                if account.get("role") not in ("resident","administrative"): continue
-                uid=accounts[0].id
+                candidates=[]
+                for snap in db.collection("users").where("unit","==",unit).stream():
+                    account=snap.to_dict() or {}
+                    if account.get("status")!="approved" or account.get("role") not in ("resident","administrative"):
+                        continue
+                    if str(account.get("email","")).strip().lower()!=registry_email:
+                        continue
+                    identity=auth.get_user(snap.id)
+                    if identity.disabled or not identity.email_verified:
+                        continue
+                    if str(identity.email or "").strip().lower()!=registry_email:
+                        continue
+                    candidates.append(snap)
+                if len(candidates)!=1:
+                    skipped[unit]="no unique approved account matching the verified resident registry"
+                    print("Projection skipped:",unit,skipped[unit],"candidates:",len(candidates))
+                    continue
+                uid=candidates[0].id
             scope=db.collection("resident_projection_scopes").document(unit).get().to_dict() or {}
             start=max("2025-12-01",scope.get("confirmedFrom") or "2025-12-01")
             if scope.get("enabled", True) is not True or scope.get("authorizedUid", uid) != uid:
-                print("Projection skipped:",unit,"scope restricted")
+                skipped[unit]="projection scope restricted"
+                print("Projection skipped:",unit,skipped[unit])
                 continue
             y,m=map(int,month.split("-"))
             periods=[f"{(y*12+m-1-i)//12:04d}-{(y*12+m-1-i)%12+1:02d}" for i in range(12)]
             for period in periods:
-                if period>=start[:7]: sync(db,auth,start,period,unit)
+                if period>=start[:7]:
+                    sync(db,auth,start,period,unit)
+            refreshed.append(unit)
             print("Projection refreshed:",unit)
         except Exception as exc:
-            blocked+=1
+            blocked.append(unit)
             print("Projection blocked:",unit,type(exc).__name__)
+    print("Projection audit:",len(refreshed),"refreshed;",len(skipped),"skipped;",len(blocked),"blocked; total units:",len(RESIDENT_UNITS))
     if blocked:
-        raise RuntimeError(f"Units blocked: {blocked}")
+        raise RuntimeError("Projection blocked for units: "+",".join(blocked))
+    return {"refreshed":refreshed,"skipped":skipped,"blocked":blocked,"complete":not skipped}
