@@ -55,6 +55,11 @@ def sync(db, auth, confirmed_from, month, unit="102"):
     print("Details checked:",len(details),"valid Pix:",sum(x[1] for x in details.values()))
     @firestore.transactional
     def write(transaction):
+        scope = db.collection("resident_projection_scopes").document(unit).get(transaction=transaction).to_dict() or {}
+        if scope.get("enabled", True) is not True or scope.get("authorizedUid", uid) != uid:
+            raise ValueError("Projection scope restricted")
+        if confirmed_from < scope.get("confirmedFrom", confirmed_from):
+            raise ValueError("Projection coverage changed")
         account=read_account(transaction)
         if identity.email!=account.get("email"): raise ValueError("Auth mismatch")
         registry=db.collection("residents").document(unit).get(transaction=transaction).to_dict()
@@ -109,7 +114,7 @@ def sync_authorized_residents(db, auth, month):
                 uid=accounts[0].id
             scope=db.collection("resident_projection_scopes").document(unit).get().to_dict() or {}
             start=max("2025-12-01",scope.get("confirmedFrom") or "2025-12-01")
-            if scope.get("enabled") is False or (scope.get("authorizedUid") and scope["authorizedUid"]!=uid):
+            if scope.get("enabled", True) is not True or scope.get("authorizedUid", uid) != uid:
                 print("Projection skipped:",unit,"scope restricted")
                 continue
             y,m=map(int,month.split("-"))
@@ -120,4 +125,5 @@ def sync_authorized_residents(db, auth, month):
         except Exception as exc:
             blocked+=1
             print("Projection blocked:",unit,type(exc).__name__)
-    print("Units blocked:",blocked)
+    if blocked:
+        raise RuntimeError(f"Units blocked: {blocked}")

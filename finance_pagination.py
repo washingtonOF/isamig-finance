@@ -16,6 +16,12 @@ def collect_pages(query, start, end, key, page_size, max_pages=100):
                 raise ValueError("Duplicate identity or repeated page")
             seen.add(row["id"])
             records.append(row)
-        if len(rows) < page_size:
+        if "hasNext" in response:
+            has_next = response["hasNext"]
+            if type(has_next) is not bool or (has_next and not rows):
+                raise ValueError("Invalid pagination continuation")
+            if not has_next:
+                return records
+        elif len(rows) < page_size:
             return records
     raise ValueError("Pagination limit reached")

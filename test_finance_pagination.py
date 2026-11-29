@@ -16,3 +16,11 @@ class PaginationTests(unittest.TestCase):
             collect_pages(lambda s,e,page:{"items":[{"id":str(page)}]},"s","e","items",1,2)
     def test_empty(self):
         self.assertEqual(collect_pages(lambda s,e,page:{"items":[]},"s","e","items",2),[])
+
+    def test_short_page_with_explicit_continuation(self):
+        pages = {
+            1: {"items": [{"id": "a"}], "hasNext": True},
+            2: {"items": [{"id": "b"}], "hasNext": False},
+        }
+        result = collect_pages(lambda s, e, page: pages[page], "s", "e", "items", 20)
+        self.assertEqual([row["id"] for row in result], ["a", "b"])

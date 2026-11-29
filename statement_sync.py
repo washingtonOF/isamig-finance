@@ -1,9 +1,29 @@
-from datetime import datetime, timedelta
+from collections import Counter
+from hashlib import sha256
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from finance_pagination import collect_pages
+from resident_invoice_projection import RESIDENT_UNITS
 from google.cloud import firestore
 
-def sync_month(db, client, start, end, invoices, payers, links):
+FORTALEZA = ZoneInfo("America/Fortaleza")
+
+
+def local_payment_day(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value).isoformat()
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is not None:
+            return stamp.astimezone(FORTALEZA).date().isoformat()
+    except ValueError:
+        return None
+    return None
+
+
+def build_statement(client, start, end, invoices, payers, links, link_dates=None, attributions=None):
     boundaries=[]
     def capture(start,end,page=1):
         response=client.statement(start,end,page=page)
@@ -23,54 +43,100 @@ def sync_month(db, client, start, end, invoices, payers, links):
             raise ValueError("Unknown movement")
         stamp=datetime.fromisoformat(row["createdAt"].replace("Z","+00:00"))
         if stamp.tzinfo is None: raise ValueError("Missing timezone")
-        day=stamp.astimezone(ZoneInfo("America/Fortaleza")).date().isoformat()
+        day=stamp.astimezone(FORTALEZA).date().isoformat()
         if not start<=day<=end: raise ValueError("Outside period")
         description=row["transaction"]["description"]
         if not isinstance(description,str): raise ValueError("Invalid description")
         totals[kind]+=amount
-        rows.append({"date":day,"transactionAt":stamp.astimezone(ZoneInfo("America/Fortaleza")).isoformat(),"transactionType":str(row["transaction"].get("type",""))[:100],"description":description[:500],"type":kind,"amountCents":amount})
+        rows.append({"entryId":row["id"],"date":day,"transactionAt":stamp.astimezone(FORTALEZA).isoformat(),"transactionType":str(row["transaction"].get("type",""))[:100],"description":description[:500],"type":kind,"amountCents":amount})
     for raw, row in zip(entries,rows):
         if row["type"]!="credit" or row["transactionType"].upper()!="PIX": continue
         party=raw["transaction"].get("counterParty")
         name=party.get("name") if isinstance(party,dict) else None
         if isinstance(name,str) and name.strip():
             row["payerName"]=name.strip()[:200]
-    matched=0
-    for raw, row in zip(entries,rows):
-        if row["type"]!="credit" or row["transactionType"].upper()!="PAYMENT": continue
-        invoice=invoices.get(raw["transaction"].get("id"))
-        if not invoice or invoice.get("status","").upper()!="PAID" or invoice.get("total_paid")!=row["amountCents"]: continue
-        paid=str(invoice.get("paid_at") or "")[:10]
-        if paid!=row["date"]: continue
-        payer=invoice.get("payer")
-        if not payer: continue
-        row["payerName"]=payers.get(payer,"")
-        row["invoiceMatched"]=True
-        row["candidateUnits"]=sorted(links.get(payer,[]))
-        matched+=1
-    print("Exact invoice matches:",matched,"of",len(rows))
+    candidates = []
+    for raw, row in zip(entries, rows):
+        if row["type"] != "credit":
+            continue
+        row["matchStatus"] = "unmatched"
+        if row["transactionType"].upper() != "PAYMENT":
+            continue
+        invoice_id = raw["transaction"].get("id")
+        invoice = invoices.get(invoice_id)
+        if not invoice or invoice.get("status", "").upper() != "PAID" or invoice.get("total_paid") != row["amountCents"]:
+            continue
+        if local_payment_day(invoice.get("paid_at")) != row["date"] or not invoice.get("payer"):
+            continue
+        candidates.append((invoice_id, invoice, row))
+
+    matches_per_invoice = Counter(invoice_id for invoice_id, _, _ in candidates)
+    for invoice_id, invoice, row in candidates:
+        payer = invoice["payer"]
+        units = links.get(payer, [])
+        if matches_per_invoice[invoice_id] != 1 or len(units) > 1:
+            row["matchStatus"] = "ambiguous"
+            continue
+        row["payerName"] = payers.get(payer, "")
+        row["invoiceMatched"] = True
+        row["candidateUnits"] = sorted(units)
+        row["matchStatus"] = "matched" if units else "unit_unassigned"
+        if units:
+            valid_from = (link_dates or {}).get(units[0])
+            issued = local_payment_day(invoice.get("created_at"))
+            if not valid_from or not issued or issued <= valid_from:
+                row["matchStatus"] = "historical_review"
+    for row in rows:
+        if row["type"] != "credit":
+            continue
+        key = sha256(row["entryId"].encode()).hexdigest()
+        entry = (attributions or {}).get(key)
+        if not entry:
+            continue
+        units = entry.get("units")
+        if (entry.get("amountCents") == row["amountCents"] and entry.get("date") == row["date"]
+                and isinstance(units, list) and all(isinstance(unit, str) and unit in RESIDENT_UNITS for unit in units)
+                and len(set(units)) > 1 and entry.get("kind") == "shared_agreement"):
+            row["candidateUnits"] = sorted(set(units))
+            row["attributionKind"] = "shared_agreement"
+            row["matchStatus"] = "shared_agreement_review"
+            row.pop("invoiceMatched", None)
+    match_counts = Counter(row["matchStatus"] for row in rows if row["type"] == "credit")
     if len(rows)>700: raise ValueError("Document size guard")
-    payload={"statementSchema":2,"statementCoverageStart":start,"statementCoverageEnd":end,"statementEntries":rows,"statementTotalsCents":totals,"statementUpdatedAt":firestore.SERVER_TIMESTAMP}
+    payload={"statementSchema":2,"statementCoverageStart":start,"statementCoverageEnd":end,"statementEntries":rows,"statementTotalsCents":totals,"creditMatchCounts":dict(match_counts),"statementUpdatedAt":firestore.SERVER_TIMESTAMP}
     initial,final=boundaries[0]
     consistent=initial is not None and final is not None and all(pair==(initial,final) for pair in boundaries)
     calculated=initial+totals["credit"]-totals["debit"] if consistent else None
     safe=consistent and all(abs(v)<=9007199254740991 for v in (totals["credit"],totals["debit"],calculated,calculated-final))
     payload["reconciliation"]={"schema":1,"status":("matched" if calculated==final else "difference") if safe else "unavailable","openingCents":initial if safe else None,"closingCents":final if safe else None,"calculatedCents":calculated if safe else None,"differenceCents":calculated-final if safe else None,"coverageStart":start,"coverageEnd":end}
-    db.collection("finance_admin").document(start[:7]).set(payload,merge=True)
-    print("Statement mirror published:",len(rows))
+    return payload
 
-def sync_statement(db, client, months=12):
-    today=datetime.now(ZoneInfo("America/Fortaleza")).date()
+def sync_statement(db, client, months=12, *, batch=None, today=None, expected_closing=None):
+    today = today or datetime.now(FORTALEZA).date()
     invoices={d.get("id"):d for snap in db.collection("cora_invoice_private").stream() if (d:=snap.to_dict()).get("id")}
     payers={snap.id:(snap.to_dict().get("name") or "") for snap in db.collection("cora_import_private").stream()}
     links={}
+    link_dates={}
     for snap in db.collection("unit_payer_links").stream():
         d=snap.to_dict()
         payer=d.get("payer") or d.get("payerKey") or d.get("payerId")
-        if payer: links.setdefault(payer,[]).append(snap.id)
+        if payer:
+            links.setdefault(payer,[]).append(snap.id)
+            stamp = d.get("updatedAt")
+            if isinstance(stamp, datetime) and stamp.tzinfo is not None:
+                link_dates[snap.id] = stamp.astimezone(FORTALEZA).date().isoformat()
+    attributions = {snap.id: snap.to_dict() for snap in db.collection("statement_attributions").stream()}
     month=today.replace(day=1)
     for i in range(months):
         next_month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
         end=min(today,next_month-timedelta(days=1))
-        sync_month(db,client,month.isoformat(),end.isoformat(),invoices,payers,links)
+        payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions)
+        if i == 0 and expected_closing is not None:
+            if payload["reconciliation"]["closingCents"] != expected_closing:
+                raise ValueError("Balance and monthly statement have different closing balances")
+        ref = db.collection("finance_admin").document(month.strftime("%Y-%m"))
+        if batch is None:
+            ref.set(payload, merge=True)
+        else:
+            batch.set(ref, payload, merge=True)
         month=(month-timedelta(days=1)).replace(day=1)

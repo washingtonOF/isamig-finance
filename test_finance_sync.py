@@ -1,0 +1,75 @@
+from datetime import date
+
+from cora_history import summarize_amounts
+from statement_sync import build_statement
+
+
+def test_invoice_summary_distinguishes_received_and_nominal():
+    rows = [
+        {"status": "PAID", "currency": "BRL", "total_amount": 100, "total_paid": 105},
+        {"status": "OPEN", "due_date": "2026-11-01", "total_amount": 200},
+    ]
+
+    amounts = summarize_amounts(rows, date(2026, 11, 28))
+
+    assert amounts["total"] == 300
+    assert amounts["paidNominal"] == 100
+    assert amounts["paid"] == 105
+    assert amounts["overdue"] == 200
+    assert summarize_amounts([dict(rows[0], currency="USD")], date(2026, 11, 28)) is None
+
+
+def test_balanced_statement_does_not_treat_duplicate_candidates_as_settled():
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"balance": 0},
+                "end": {"balance": 200},
+                "entries": [
+                    {
+                        "id": entry_id,
+                        "type": "CREDIT",
+                        "amount": 100,
+                        "createdAt": "2026-11-02T01:00:00Z",
+                        "transaction": {"id": "title", "type": "PAYMENT", "description": "Simulado"},
+                    }
+                    for entry_id in ("entry-one", "entry-two")
+                ],
+            }
+
+    invoices = {
+        "title": {
+            "status": "PAID", "total_paid": 100,
+            "paid_at": "2026-11-02T01:00:00Z", "payer": "payer",
+        }
+    }
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", invoices, {}, {"payer": ["102"]})
+
+    assert payload["reconciliation"]["status"] == "matched"
+    assert payload["creditMatchCounts"] == {"ambiguous": 2}
+    assert all("invoiceMatched" not in row for row in payload["statementEntries"])
+
+
+def test_shared_bank_attribution_is_marked_for_review():
+    from hashlib import sha256
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"balance": 0}, "end": {"balance": 100},
+                "entries": [{
+                    "id": "demo-entry", "type": "credit", "amount": 100,
+                    "createdAt": "2026-11-15T12:00:00Z",
+                    "transaction": {"type": "PIX", "description": "Simulado"},
+                }],
+            }
+
+    key = sha256(b"demo-entry").hexdigest()
+    attributes = {key: {"kind": "shared_agreement", "amountCents": 100,
+                        "date": "2026-11-15", "units": ["102", "103"]}}
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=attributes)
+    assert payload["creditMatchCounts"] == {"shared_agreement_review": 1}
+    assert payload["statementEntries"][0]["candidateUnits"] == ["102", "103"]
+    attributes[key]["amountCents"] = 200
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=attributes)
+    assert payload["creditMatchCounts"] == {"unmatched": 1}
