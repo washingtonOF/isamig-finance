@@ -1,6 +1,11 @@
 name: Historical statement refresh
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'statement_sync.py'
+      - '.github/workflows/statement-backfill.yml'
 permissions:
   contents: read
 jobs:
