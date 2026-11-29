@@ -1,10 +1,11 @@
 import os,json,hashlib,time
-from datetime import date,datetime,timedelta
+from datetime import date,datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from google.oauth2 import service_account
 from google.cloud import firestore
 from cora_client import CoraClient
+from cora_boleto import boleto_link, safe_boleto_url
 from finance_pagination import collect_pages
 from finance_classification import classify_invoice, summarize_invoices
 
@@ -49,8 +50,17 @@ def main():
                 delay=int(header) if header.isdigit() else 60
                 if delay>300: raise
                 time.sleep(max(5,delay))
-    year,month=today.year,today.month
+    selected_month = os.environ.get("CORA_BILL_MONTH", "").strip()
+    if selected_month:
+        selected = date.fromisoformat(selected_month + "-01")
+        if selected.strftime("%Y-%m") != selected_month or selected > today or selected.year < 2019:
+            raise ValueError("Invalid boleto month")
+    else:
+        selected = today
+    year,month=selected.year,selected.month
     recent_months = int(os.environ.get("CORA_RECENT_MONTHS", "0"))
+    if selected_month:
+        recent_months = 1
     if not recent_months and os.environ.get("CORA_CURRENT_ONLY") == "1":
         recent_months = 1
     processed_months = 0
@@ -78,10 +88,27 @@ def main():
                 ref = db.collection("cora_invoice_private").document(key)
                 previous = ref.get().to_dict() or {}
                 payer = previous.get("payer")
-                if not payer:
-                    detail = retry(client.invoice_details, row["id"])
-                    if detail.get("id") != row["id"]:
+                now = datetime.now(timezone.utc)
+                url = safe_boleto_url(previous.get("boletoUrl"))
+                expires = previous.get("boletoExpiresAt")
+                checked = previous.get("boletoCheckedAt")
+                retry_after = now - timedelta(hours=6)
+                cached = url and (expires is None or isinstance(expires, datetime) and expires.tzinfo is not None and expires > now)
+                checked_recently = isinstance(checked, datetime) and checked.tzinfo is not None and checked > retry_after
+                detail = None
+                if not payer or selected_month or (not cached and (url or not checked_recently)):
+                    try:
+                        detail = retry(client.invoice_details, row["id"])
+                    except HTTPError as error:
+                        if error.code not in (404, 410) or not payer:
+                            raise
+                    if detail is not None and detail.get("id") != row["id"]:
                         raise ValueError("Invoice detail identity mismatch")
+                    checked = datetime.now(timezone.utc)
+                    url, expires = boleto_link(detail or {}, checked)
+                elif not cached:
+                    url, expires = None, None
+                if not payer and detail is not None:
                     customer = detail.get("customer") or {}
                     document = customer.get("document") or {}
                     identity = document.get("identity", "") if isinstance(document, dict) else ""
@@ -99,7 +126,11 @@ def main():
                                 "status": "pending_review", "importedAt": firestore.SERVER_TIMESTAMP,
                             }
                 payload = {k: row.get(k) for k in ("id", "status", "created_at", "due_date", "paid_at", "total_amount", "total_paid", "fine_paid", "interest_paid", "discount_paid", "payment_form")}
-                invoices[ref] = dict(payload, payer=payer, updatedAt=firestore.SERVER_TIMESTAMP)
+                invoices[ref] = dict(
+                    payload, payer=payer, updatedAt=firestore.SERVER_TIMESTAMP,
+                    boletoUrl=url, boletoExpiresAt=expires,
+                    boletoCheckedAt=checked,
+                )
 
             if len(invoices) + len(candidates) + 3 > 500:
                 raise ValueError("Atomic publication exceeds batch capacity")
