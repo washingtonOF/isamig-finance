@@ -73,3 +73,24 @@ def test_shared_bank_attribution_is_marked_for_review():
     attributes[key]["amountCents"] = 200
     payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=attributes)
     assert payload["creditMatchCounts"] == {"unmatched": 1}
+
+
+def test_statement_keeps_consistent_closing_when_opening_is_missing():
+    class Bank:
+        def statement(self, start, end, page=1):
+            payload = {
+                "entries": [{
+                    "id": f"entry-{page}", "type": "CREDIT", "amount": 100,
+                    "createdAt": "2026-11-15T12:00:00Z",
+                    "transaction": {"type": "PIX", "description": "Simulado"},
+                }],
+                "hasNext": page == 1,
+            }
+            if page == 1:
+                payload["end"] = {"balance": 300}
+            return payload
+
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
+    assert len(payload["statementEntries"]) == 2
+    assert payload["reconciliation"]["closingCents"] == 300
+    assert payload["reconciliation"]["status"] == "unavailable"

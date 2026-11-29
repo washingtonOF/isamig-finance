@@ -104,11 +104,27 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
     match_counts = Counter(row["matchStatus"] for row in rows if row["type"] == "credit")
     if len(rows)>700: raise ValueError("Document size guard")
     payload={"statementSchema":2,"statementCoverageStart":start,"statementCoverageEnd":end,"statementEntries":rows,"statementTotalsCents":totals,"creditMatchCounts":dict(match_counts),"statementUpdatedAt":firestore.SERVER_TIMESTAMP}
-    initial,final=boundaries[0]
-    consistent=initial is not None and final is not None and all(pair==(initial,final) for pair in boundaries)
-    calculated=initial+totals["credit"]-totals["debit"] if consistent else None
-    safe=consistent and all(abs(v)<=9007199254740991 for v in (totals["credit"],totals["debit"],calculated,calculated-final))
-    payload["reconciliation"]={"schema":1,"status":("matched" if calculated==final else "difference") if safe else "unavailable","openingCents":initial if safe else None,"closingCents":final if safe else None,"calculatedCents":calculated if safe else None,"differenceCents":calculated-final if safe else None,"coverageStart":start,"coverageEnd":end}
+    def unique_bank_balance(index):
+        values = {pair[index] for pair in boundaries if pair[index] is not None}
+        return next(iter(values)) if len(values) == 1 else None
+
+    initial = unique_bank_balance(0)
+    final = unique_bank_balance(1)
+    consistent = initial is not None and final is not None
+    calculated = initial + totals["credit"] - totals["debit"] if consistent else None
+    safe = consistent and all(abs(value) <= 9007199254740991 for value in (
+        totals["credit"], totals["debit"], calculated, calculated - final,
+    ))
+    payload["reconciliation"] = {
+        "schema": 1,
+        "status": ("matched" if calculated == final else "difference") if safe else "unavailable",
+        "openingCents": initial,
+        "closingCents": final,
+        "calculatedCents": calculated if safe else None,
+        "differenceCents": calculated - final if safe else None,
+        "coverageStart": start,
+        "coverageEnd": end,
+    }
     return payload
 
 def sync_statement(db, client, months=12, *, batch=None, today=None, expected_closing=None):
