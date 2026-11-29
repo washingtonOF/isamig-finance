@@ -1,5 +1,5 @@
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,serverTimestamp,Timestamp,collection,getDocs,query,limit} from 'firebase/firestore';
+import {doc,getDoc,setDoc,writeBatch,serverTimestamp,Timestamp,collection,getDocs,query,limit} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 const env=await initializeTestEnvironment({projectId:'demo-vinnas',firestore:{rules:readFileSync('firestore.rules','utf8')}});
 try{
@@ -63,6 +63,22 @@ const tests=[
   latest:second,previous:Timestamp.fromMillis(Date.now()-8*24*60*60*1000)
  }));
  await assertSucceeds(setDoc(quota,{latest:serverTimestamp(),previous:second}));
+}],
+['accountability documents published and read by authorized profiles',async()=>{
+ const publish=(db,id,type,data,author)=>{
+  const batch=writeBatch(db);
+  batch.set(doc(db,'accountability_publications',id),{title:'Simulado',month:'2026-11',type,publishedBy:author,publishedAt:serverTimestamp()});
+  batch.set(doc(db,'accountability_contents',id),data);
+  return batch.commit();
+ };
+ await assertSucceeds(publish(adm,'analysis','analysis',{text:'Análise simulada.'},'adm'));
+ await assertSucceeds(publish(adm,'pdf','pdf',{pdf:'JVBERi0xLjQK'},'adm'));
+ await assertSucceeds(getDoc(doc(a,'accountability_contents','pdf')));
+ await assertSucceeds(getDocs(query(collection(a,'accountability_publications'),limit(25))));
+ await assertFails(getDocs(collection(a,'accountability_contents')));
+ await assertFails(getDoc(doc(anon,'accountability_contents','pdf')));
+ await assertFails(publish(a,'resident','analysis',{text:'Simulado'},'a'));
+ await assertFails(publish(adm,'invalid','pdf',{text:'Simulado'},'adm'));
 }],
 ['audit read denied',()=>assertFails(getDoc(doc(a,'portal_audit','test')))]];
 for(const [name,run] of tests){await run();console.log('PASS',name);}
