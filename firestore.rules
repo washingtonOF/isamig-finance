@@ -180,6 +180,38 @@ service cloud.firestore {
      && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
    allow update, delete: if false;
   }
+  function canPublishAccountability() { return master() || administrative(); }
+  function canReadAccountability() { return master() || approved(); }
+  function validAccountabilityContent(data, type) {
+   return (type == 'pdf' && data.keys().hasOnly(['pdf'])
+     && data.pdf is string && data.pdf.size() <= 900000 && data.pdf.matches('JVBERi0[A-Za-z0-9+/=]+'))
+     || (type == 'analysis' && data.keys().hasOnly(['text'])
+     && data.text is string && data.text.size() > 0 && data.text.size() <= 16000);
+  }
+  match /accountability_publications/{id} {
+   allow get: if canReadAccountability();
+   allow list: if canReadAccountability() && request.query.limit <= 25;
+   allow create: if canPublishAccountability()
+     && request.resource.data.keys().hasOnly(['title','month','type','publishedBy','publishedAt'])
+     && request.resource.data.title is string && request.resource.data.title.size() > 0
+     && request.resource.data.title.size() <= 150
+     && request.resource.data.month is string && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+     && request.resource.data.type in ['pdf','analysis']
+     && request.resource.data.publishedBy == request.auth.uid && request.resource.data.publishedAt == request.time
+     && existsAfter(/databases/$(database)/documents/accountability_contents/$(id))
+     && validAccountabilityContent(getAfter(/databases/$(database)/documents/accountability_contents/$(id)).data, request.resource.data.type);
+   allow update, delete: if false;
+  }
+  match /accountability_contents/{id} {
+   allow get: if canReadAccountability() && exists(/databases/$(database)/documents/accountability_publications/$(id));
+   allow list: if false;
+   allow create: if canPublishAccountability()
+     && existsAfter(/databases/$(database)/documents/accountability_publications/$(id))
+     && getAfter(/databases/$(database)/documents/accountability_publications/$(id)).data.publishedBy == request.auth.uid
+     && getAfter(/databases/$(database)/documents/accountability_publications/$(id)).data.publishedAt == request.time
+     && validAccountabilityContent(request.resource.data, getAfter(/databases/$(database)/documents/accountability_publications/$(id)).data.type);
+   allow update, delete: if false;
+  }
   match /official_documents/regimento {
    allow get: if master() || approved();
    allow list: if false;
