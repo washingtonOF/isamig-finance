@@ -67,9 +67,13 @@ jobs:
                           and identity_key==payer
                           and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal"))):
                           matches.append(r)
-                  if len(matches)!=1:
-                      print("Blocked month",period,"matching receipts",len(matches))
-                      raise ValueError("Bank receipt count mismatch")
+                  if not matches:
+                      print("No matching Pix in",period,"- skipped")
+                      continue
+                  if len(matches)>1:
+                      print("Blocked month",period,"duplicate matching Pix",len(matches))
+                      ambiguous.append(period)
+                      continue
                   r=matches[0]
                   stamp=datetime.fromisoformat(r["createdAt"].replace("Z","+00:00"))
                   if stamp.tzinfo is None: raise ValueError("Missing timezone")
@@ -89,6 +93,9 @@ jobs:
                   ignored=[{"invoiceId":bill.get("id"),"status":status} for bill,status in verified if status in ("CANCELLED","CANCELED","VOID","DELETED")]
                   if ignored:
                       print("Ignored cancelled invoices",period,json.dumps(ignored,ensure_ascii=False))
+                  if not eligible:
+                      print("No overdue AP404 boleto for",period,"- Pix left unallocated")
+                      continue
                   if len(eligible)!=1:
                       candidates=[{"invoiceId":b.get("id"),"dueDate":b.get("due_date"),"amountCents":b.get("total_amount"),"status":st} for b,st in verified]
                       print("Blocked month",period,"eligible invoices",len(eligible),"all candidates",json.dumps(candidates,ensure_ascii=False))
