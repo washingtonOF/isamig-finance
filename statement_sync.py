@@ -182,7 +182,11 @@ def sync_statement(db, client, months=12, *, batch=None, today=None, expected_cl
                 "Outside period", "Invalid description", "Document size guard",
             }
             reason = str(error)
-            print("Statement validation blocked:", reason if reason in known_reasons else "invalid bank data")
+            safe_schema_diagnostic = reason.startswith("Unexpected collection schema: ")
+            print(
+                "Statement validation blocked:",
+                reason if reason in known_reasons or safe_schema_diagnostic else "invalid bank data",
+            )
             raise
         if i == 0 and expected_closing is not None:
             closing = payload["reconciliation"]["closingCents"]

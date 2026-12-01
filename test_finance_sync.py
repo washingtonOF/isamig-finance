@@ -94,3 +94,24 @@ def test_statement_keeps_consistent_closing_when_opening_is_missing():
     assert len(payload["statementEntries"]) == 2
     assert payload["reconciliation"]["closingCents"] == 300
     assert payload["reconciliation"]["status"] == "unavailable"
+
+
+def test_cora_schema_diagnostic_is_preserved_without_financial_values(capsys):
+    import pytest
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "data": {"transactions": [{"id": "private-entry", "amount": 987654}]},
+                "requestId": "private-request",
+            }
+
+    with pytest.raises(ValueError, match="Unexpected collection schema"):
+        build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
+
+    output = capsys.readouterr().out
+    assert "data:dict" in output
+    assert "transactions:list" in output
+    assert "private-entry" not in output
+    assert "987654" not in output
+    assert "private-request" not in output
