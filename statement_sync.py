@@ -9,6 +9,23 @@ from google.cloud import firestore
 FORTALEZA = ZoneInfo("America/Fortaleza")
 
 
+def counterparty_document_key(party):
+    """Return a privacy-preserving CPF/CNPJ key for a bank counterparty."""
+    if not isinstance(party, dict):
+        return None
+    document = party.get("document")
+    if isinstance(document, dict):
+        identity = document.get("identity") or document.get("number")
+    else:
+        identity = document
+    if not isinstance(identity, str):
+        return None
+    digits = "".join(character for character in identity if character.isdigit())
+    if len(digits) not in (11, 14):
+        return None
+    return sha256(digits.encode()).hexdigest()
+
+
 def local_payment_day(value):
     if not isinstance(value, str):
         return None
@@ -108,11 +125,18 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
         totals[kind]+=amount
         rows.append({"entryId":row["id"],"date":day,"transactionAt":stamp.astimezone(FORTALEZA).isoformat(),"transactionType":str(row["transaction"].get("type",""))[:100],"description":description[:500],"type":kind,"amountCents":amount})
     for raw, row in zip(entries,rows):
-        if row["type"]!="credit" or row["transactionType"].upper()!="PIX": continue
-        party=raw["transaction"].get("counterParty")
-        name=party.get("name") if isinstance(party,dict) else None
-        if isinstance(name,str) and name.strip():
-            row["payerName"]=name.strip()[:200]
+        party = raw["transaction"].get("counterParty")
+        if isinstance(party, dict):
+            name = party.get("name")
+            if isinstance(name, str) and name.strip():
+                row["counterPartyName"] = name.strip()[:200]
+            document_key = counterparty_document_key(party)
+            if document_key:
+                row["counterPartyKey"] = document_key
+        if row["type"] == "credit" and row["transactionType"].upper() == "PIX":
+            name = party.get("name") if isinstance(party, dict) else None
+            if isinstance(name, str) and name.strip():
+                row["payerName"] = name.strip()[:200]
     candidates = []
     for raw, row in zip(entries, rows):
         if row["type"] != "credit":
