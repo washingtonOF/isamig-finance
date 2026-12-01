@@ -3,6 +3,12 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '7,22,37,52 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'cora_balance.py'
+      - 'statement_sync.py'
+      - '.github/workflows/cora-balance.yml'
 permissions:
   contents: read
 concurrency:
