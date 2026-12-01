@@ -50,7 +50,8 @@ class CoraClient:
         return self._json("/v2/invoices/?" + self._period(start, end, page), token=self._access_token())
 
     def statement(self, start, end, page=1):
-        return self._json("/bank-statement/statement?" + self._period(start, end, page), token=self._access_token())
+        query = self._period(start, end, page) + "&perPage=50&aggr=true"
+        return self._json("/bank-statement/statement?" + query, token=self._access_token())
 
     def invoice_details(self, invoice_id):
         if not isinstance(invoice_id, str) or not invoice_id or invoice_id in (".", ".."):
