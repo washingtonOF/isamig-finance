@@ -23,10 +23,44 @@ def local_payment_day(value):
     return None
 
 
+def _is_confirmed_empty_statement(response):
+    """Accept Cora's documented no-movement shape only when balances prove it."""
+    if not isinstance(response, dict):
+        return False
+    start = response.get("start")
+    end = response.get("end")
+    header = response.get("header")
+    if not all(isinstance(item, dict) for item in (start, end, header)):
+        return False
+    if start.get("date") not in ("", None) or end.get("date") not in ("", None):
+        return False
+    opening = start.get("balance")
+    closing = end.get("balance")
+    if (type(opening) is not int or type(closing) is not int
+            or abs(opening) > 9007199254740991
+            or abs(closing) > 9007199254740991 or opening != closing):
+        return False
+    if not isinstance(header.get("businessName"), str) or not header["businessName"].strip():
+        return False
+    document = header.get("businessDocument")
+    if not isinstance(document, str) or not document.isdigit():
+        return False
+    aggregations = response.get("aggregations")
+    if aggregations is not None:
+        if not isinstance(aggregations, dict):
+            return False
+        if aggregations.get("creditTotal") != 0 or aggregations.get("debitTotal") != 0:
+            return False
+    return response.get("entries") is None
+
+
 def build_statement(client, start, end, invoices, payers, links, link_dates=None, attributions=None):
     boundaries=[]
     def capture(start,end,page=1):
         response=client.statement(start,end,page=page)
+        if _is_confirmed_empty_statement(response):
+            response = dict(response)
+            response["entries"] = []
         def balance(key):
             obj=response.get(key) if isinstance(response,dict) else None
             value=obj.get("balance") if isinstance(obj,dict) else None
