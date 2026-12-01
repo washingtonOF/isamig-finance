@@ -138,6 +138,62 @@ def test_null_cora_entries_with_movement_or_invalid_header_remain_blocked():
             build_statement(bank, "2026-11-01", "2026-11-30", {}, {}, {})
 
 
+def test_statement_attribution_loader_never_reads_internal_finance_admin_settlements():
+    from statement_sync import _load_statement_attributions
+
+    class Snapshot:
+        id = "bank-entry-hash"
+        def to_dict(self):
+            return {"kind": "shared_agreement", "units": ["102", "103"]}
+
+    class Collection:
+        def __init__(self, name):
+            self.name = name
+        def stream(self):
+            assert self.name == "statement_attributions", (
+                "Cora statement attribution must not read internal settlement collections"
+            )
+            return [Snapshot()]
+
+    class Database:
+        def collection(self, name):
+            return Collection(name)
+
+    result = _load_statement_attributions(Database())
+    assert result == {"bank-entry-hash": {"kind": "shared_agreement", "units": ["102", "103"]}}
+
+
+def test_internal_direct_pix_settlement_is_not_used_to_relabel_original_cora_entry():
+    from hashlib import sha256
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"balance": 1000}, "end": {"balance": 1100},
+                "entries": [{
+                    "id": "cora-entry-original", "type": "CREDIT", "amount": 100,
+                    "createdAt": "2026-11-15T12:00:00Z",
+                    "transaction": {"type": "PIX", "description": "PIX recebido"},
+                }],
+            }
+
+    key = sha256(b"cora-entry-original").hexdigest()
+    internal = {
+        key: {
+            "kind": "direct_pix_settlement", "units": ["404"],
+            "amountCents": 100, "date": "2026-11-15",
+            "status": "paid", "receiptKey": key, "invoiceId": "internal-invoice",
+        }
+    }
+    payload = build_statement(
+        Bank(), "2026-11-01", "2026-11-30", {}, {}, {}, attributions=internal
+    )
+    row = payload["statementEntries"][0]
+    assert row["matchStatus"] == "unmatched"
+    assert "candidateUnits" not in row
+    assert "attributionKind" not in row
+
+
 def test_cora_schema_diagnostic_is_preserved_without_financial_values():
     from statement_sync import _safe_statement_validation_reason
 
