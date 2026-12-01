@@ -186,6 +186,18 @@ def _safe_statement_validation_reason(error):
     return "invalid bank data"
 
 
+def _load_statement_attributions(db):
+    """Load only explicit bank-statement attribution records.
+
+    Internal boleto settlements in finance_admin are intentionally excluded:
+    they must never be merged into or used to reinterpret original Cora entries.
+    """
+    return {
+        snap.id: snap.to_dict()
+        for snap in db.collection("statement_attributions").stream()
+    }
+
+
 def sync_statement(db, client, months=12, *, batch=None, today=None, expected_closing=None):
     today = today or datetime.now(FORTALEZA).date()
     invoices={d.get("id"):d for snap in db.collection("cora_invoice_private").stream() if (d:=snap.to_dict()).get("id")}
@@ -200,22 +212,7 @@ def sync_statement(db, client, months=12, *, batch=None, today=None, expected_cl
             stamp = d.get("updatedAt")
             if isinstance(stamp, datetime) and stamp.tzinfo is not None:
                 link_dates[snap.id] = stamp.astimezone(FORTALEZA).date().isoformat()
-    attributions = {snap.id: snap.to_dict() for snap in db.collection("statement_attributions").stream()}
-    for snap in db.collection("finance_admin").stream():
-        data = snap.to_dict() or {}
-        if not snap.id.startswith("direct_pix_404_") or data.get("schema") != 1 or data.get("status") != "paid":
-            continue
-        receipt_key = data.get("receiptKey")
-        if (isinstance(receipt_key, str) and len(receipt_key) == 64
-                and data.get("unit") == "404" and data.get("period") == snap.id[-7:]
-                and type(data.get("amountCents")) is int and data.get("amountCents") >= 0
-                and isinstance(data.get("paidDate"), str)):
-            attributions[receipt_key] = {
-                "units": ["404"], "amountCents": data["amountCents"],
-                "date": data["paidDate"], "kind": "direct_pix_settlement",
-                "status": "paid", "invoiceId": data.get("invoiceId"),
-                "receiptKey": receipt_key,
-            }
+    attributions = _load_statement_attributions(db)
     month=today.replace(day=1)
     for i in range(months):
         next_month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
