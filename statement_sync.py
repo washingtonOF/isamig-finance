@@ -23,8 +23,14 @@ def local_payment_day(value):
     return None
 
 
-def _is_confirmed_empty_statement(response):
-    """Accept Cora's documented no-movement shape only when balances prove it."""
+def _is_confirmed_empty_statement(response, requested_start=None, requested_end=None):
+    """Accept a null entries collection only when the bank confirms no movement.
+
+    Cora may return the requested statement period in start/end.date even when
+    the period has no entries. Blank dates are also accepted for the documented
+    empty shape. In either case, balances and account identity must corroborate
+    the empty result; a null collection alone is never treated as empty.
+    """
     if not isinstance(response, dict):
         return False
     start = response.get("start")
@@ -32,8 +38,26 @@ def _is_confirmed_empty_statement(response):
     header = response.get("header")
     if not all(isinstance(item, dict) for item in (start, end, header)):
         return False
-    if start.get("date") not in ("", None) or end.get("date") not in ("", None):
-        return False
+
+    start_date = start.get("date")
+    end_date = end.get("date")
+    blank_dates = start_date in ("", None) and end_date in ("", None)
+    if not blank_dates:
+        if not isinstance(start_date, str) or not isinstance(end_date, str):
+            return False
+        try:
+            parsed_start = date.fromisoformat(start_date)
+            parsed_end = date.fromisoformat(end_date)
+            if parsed_start > parsed_end:
+                return False
+            if requested_start is None or requested_end is None:
+                return False
+            if not (date.fromisoformat(requested_start) <= parsed_start
+                    and parsed_end <= date.fromisoformat(requested_end)):
+                return False
+        except (TypeError, ValueError):
+            return False
+
     opening = start.get("balance")
     closing = end.get("balance")
     if (type(opening) is not int or type(closing) is not int
@@ -58,7 +82,7 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
     boundaries=[]
     def capture(start,end,page=1):
         response=client.statement(start,end,page=page)
-        if _is_confirmed_empty_statement(response):
+        if _is_confirmed_empty_statement(response, start, end):
             response = dict(response)
             response["entries"] = []
         def balance(key):
