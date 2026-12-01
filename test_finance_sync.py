@@ -115,6 +115,39 @@ def test_documented_empty_cora_statement_is_accepted_only_with_confirmed_zero_mo
     assert payload["reconciliation"]["closingCents"] == 12500
 
 
+def test_cora_empty_statement_with_requested_date_boundaries_is_accepted():
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"date": start, "balance": 12500},
+                "end": {"date": end, "balance": 12500},
+                "entries": None,
+                "aggregations": None,
+                "header": {"businessName": "Conta de teste", "businessDocument": "12345678000199"},
+            }
+
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
+    assert payload["statementEntries"] == []
+    assert payload["reconciliation"]["status"] == "matched"
+
+
+def test_cora_empty_statement_outside_requested_period_remains_blocked():
+    import pytest
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"date": "2026-10-01", "balance": 12500},
+                "end": {"date": "2026-10-31", "balance": 12500},
+                "entries": None,
+                "aggregations": None,
+                "header": {"businessName": "Conta de teste", "businessDocument": "12345678000199"},
+            }
+
+    with pytest.raises(ValueError, match="Unexpected collection schema"):
+        build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
+
+
 def test_null_cora_entries_with_movement_or_invalid_header_remain_blocked():
     import pytest
 
