@@ -139,13 +139,6 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
             row["candidateUnits"] = sorted(units)
             row["attributionKind"] = "shared_agreement"
             row["matchStatus"] = "shared_agreement_review"
-        elif (valid_identity and units == ["404"] and entry.get("kind") == "direct_pix_settlement"
-              and entry.get("status") == "paid" and entry.get("receiptKey") == key
-              and isinstance(entry.get("invoiceId"), str) and entry.get("invoiceId")):
-            row["candidateUnits"] = ["404"]
-            row["attributionKind"] = "direct_pix_settlement"
-            row["matchStatus"] = "direct_pix_settled"
-            row.pop("invoiceMatched", None)
     match_counts = Counter(row["matchStatus"] for row in rows if row["type"] == "credit")
     if len(rows)>700: raise ValueError("Document size guard")
     payload={"statementSchema":2,"statementCoverageStart":start,"statementCoverageEnd":end,"statementEntries":rows,"statementTotalsCents":totals,"creditMatchCounts":dict(match_counts),"statementUpdatedAt":firestore.SERVER_TIMESTAMP}
