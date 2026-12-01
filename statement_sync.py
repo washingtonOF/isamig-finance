@@ -138,6 +138,20 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
     }
     return payload
 
+
+def _safe_statement_validation_reason(error):
+    reason = str(error)
+    known_reasons = {
+        "Unexpected collection schema", "Unexpected page size", "Missing record identity",
+        "Duplicate identity or repeated page", "Invalid pagination continuation",
+        "Pagination limit reached", "Unknown movement", "Missing timezone",
+        "Outside period", "Invalid description", "Document size guard",
+    }
+    if reason in known_reasons or reason.startswith("Unexpected collection schema: "):
+        return reason
+    return "invalid bank data"
+
+
 def sync_statement(db, client, months=12, *, batch=None, today=None, expected_closing=None):
     today = today or datetime.now(FORTALEZA).date()
     invoices={d.get("id"):d for snap in db.collection("cora_invoice_private").stream() if (d:=snap.to_dict()).get("id")}
@@ -175,18 +189,7 @@ def sync_statement(db, client, months=12, *, batch=None, today=None, expected_cl
         try:
             payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions)
         except ValueError as error:
-            known_reasons = {
-                "Unexpected collection schema", "Unexpected page size", "Missing record identity",
-                "Duplicate identity or repeated page", "Invalid pagination continuation",
-                "Pagination limit reached", "Unknown movement", "Missing timezone",
-                "Outside period", "Invalid description", "Document size guard",
-            }
-            reason = str(error)
-            safe_schema_diagnostic = reason.startswith("Unexpected collection schema: ")
-            print(
-                "Statement validation blocked:",
-                reason if reason in known_reasons or safe_schema_diagnostic else "invalid bank data",
-            )
+            print("Statement validation blocked:", _safe_statement_validation_reason(error))
             raise
         if i == 0 and expected_closing is not None:
             closing = payload["reconciliation"]["closingCents"]

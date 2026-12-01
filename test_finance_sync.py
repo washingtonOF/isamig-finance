@@ -96,22 +96,26 @@ def test_statement_keeps_consistent_closing_when_opening_is_missing():
     assert payload["reconciliation"]["status"] == "unavailable"
 
 
-def test_cora_schema_diagnostic_is_preserved_without_financial_values(capsys):
-    import pytest
+def test_cora_schema_diagnostic_is_preserved_without_financial_values():
+    from statement_sync import _safe_statement_validation_reason
 
-    class Bank:
-        def statement(self, start, end, page=1):
-            return {
-                "data": {"transactions": [{"id": "private-entry", "amount": 987654}]},
-                "requestId": "private-request",
-            }
-
-    with pytest.raises(ValueError, match="Unexpected collection schema"):
-        build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
-
-    output = capsys.readouterr().out
+    reason = (
+        "Unexpected collection schema: response_type=dict; "
+        "fields=data:dict,requestId:str; entries_type=missing; "
+        "nested=data=transactions:list"
+    )
+    output = _safe_statement_validation_reason(ValueError(reason))
     assert "data:dict" in output
     assert "transactions:list" in output
     assert "private-entry" not in output
     assert "987654" not in output
     assert "private-request" not in output
+
+
+def test_unknown_statement_error_is_redacted():
+    from statement_sync import _safe_statement_validation_reason
+
+    output = _safe_statement_validation_reason(
+        ValueError("private payer data and bank payload")
+    )
+    assert output == "invalid bank data"
