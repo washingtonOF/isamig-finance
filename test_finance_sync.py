@@ -96,6 +96,48 @@ def test_statement_keeps_consistent_closing_when_opening_is_missing():
     assert payload["reconciliation"]["status"] == "unavailable"
 
 
+def test_documented_empty_cora_statement_is_accepted_only_with_confirmed_zero_movement():
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"date": "", "balance": 12500},
+                "end": {"date": "", "balance": 12500},
+                "entries": None,
+                "aggregations": None,
+                "header": {"businessName": "Conta de teste", "businessDocument": "12345678000199"},
+            }
+
+    payload = build_statement(Bank(), "2026-11-01", "2026-11-30", {}, {}, {})
+    assert payload["statementEntries"] == []
+    assert payload["statementTotalsCents"] == {"credit": 0, "debit": 0}
+    assert payload["reconciliation"]["status"] == "matched"
+    assert payload["reconciliation"]["openingCents"] == 12500
+    assert payload["reconciliation"]["closingCents"] == 12500
+
+
+def test_null_cora_entries_with_movement_or_invalid_header_remain_blocked():
+    import pytest
+
+    class Bank:
+        def __init__(self, *, closing=12500, start_date="", business_name="Conta de teste"):
+            self.closing = closing
+            self.start_date = start_date
+            self.business_name = business_name
+
+        def statement(self, start, end, page=1):
+            return {
+                "start": {"date": self.start_date, "balance": 12500},
+                "end": {"date": "", "balance": self.closing},
+                "entries": None,
+                "aggregations": None,
+                "header": {"businessName": self.business_name, "businessDocument": "12345678000199"},
+            }
+
+    for bank in (Bank(closing=12600), Bank(start_date="2026-11-03"), Bank(business_name="")):
+        with pytest.raises(ValueError, match="Unexpected collection schema"):
+            build_statement(bank, "2026-11-01", "2026-11-30", {}, {}, {})
+
+
 def test_cora_schema_diagnostic_is_preserved_without_financial_values():
     from statement_sync import _safe_statement_validation_reason
 
