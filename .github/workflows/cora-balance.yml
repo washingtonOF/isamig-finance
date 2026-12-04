@@ -2,7 +2,8 @@ name: Cora - Saldo e extrato
 on:
   workflow_dispatch:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # Revalidate the Cora balance every 15 minutes (GitHub cron uses UTC).
+    - cron: '*/15 * * * *'
   push:
     branches: [main]
     paths:
