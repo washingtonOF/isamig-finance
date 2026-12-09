@@ -9,10 +9,16 @@ refresh request written by the Vinas portal:
   status == 'pending' and requestedAt is less than 30 minutes old.
 - any other event: do not sync.
 
+Prints ``run=true`` or ``run=false`` and always exits 0 for a decision.
+When $GITHUB_OUTPUT is set, also writes ``should_run=true|false`` there,
+so the workflow can skip the sync step. Configuration or Firestore
+errors fail closed with a non-zero exit.
+
 With --mark-done, marks the request as done after a successful sync.
 The service account used by the workflow bypasses Firestore rules.
 """
 
+import argparse
 import json
 import os
 import sys
@@ -50,6 +56,8 @@ def should_sync(event_name, db=None):
     requested_at = data.get("requestedAt")
     if requested_at is None:
         return False
+    if requested_at.tzinfo is None:
+        requested_at = requested_at.replace(tzinfo=timezone.utc)
     now = datetime.now(timezone.utc)
     return now - requested_at <= MAX_REQUEST_AGE
 
@@ -62,23 +70,40 @@ def mark_done(db=None):
     )
 
 
-def main(argv):
-    if "--mark-done" in argv:
-        mark_done()
-        print("Balance refresh request marked done.", flush=True)
-        return 0
-    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    sync = should_sync(event_name)
+def _emit(sync):
+    result = "run=" + ("true" if sync else "false")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a") as f:
-            f.write("run_sync=" + ("true" if sync else "false") + "\n")
-    print(
-        "Balance sync requested: event=" + event_name + " run_sync=" + str(sync),
-        flush=True,
+            f.write("should_run=" + ("true" if sync else "false") + "\n")
+    print(result, flush=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Decide whether the Cora balance sync should run."
     )
+    parser.add_argument(
+        "--event",
+        default=None,
+        choices=["schedule", "workflow_dispatch", "push"],
+        help="GitHub event that triggered the workflow "
+        "(default: $GITHUB_EVENT_NAME).",
+    )
+    parser.add_argument(
+        "--mark-done",
+        action="store_true",
+        help="Mark the refresh request as done and exit.",
+    )
+    args = parser.parse_args(argv)
+    if args.mark_done:
+        mark_done()
+        print("Balance refresh request marked done.", flush=True)
+        return 0
+    event = args.event or os.environ.get("GITHUB_EVENT_NAME", "")
+    _emit(should_sync(event))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())
