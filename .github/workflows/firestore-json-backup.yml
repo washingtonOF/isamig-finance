@@ -2,7 +2,7 @@ name: Firestore JSON backup (one-off)
 on:
   push:
     branches: [chore/migration-dry-run]
-    paths: [.github/workflows/firestore-json-backup.yml]
+    paths: [.github/workflows/firestore-json-backup.yml, scripts/firestore_json_backup.py]
 jobs:
   backup:
     if: github.ref == 'refs/heads/chore/migration-dry-run'
