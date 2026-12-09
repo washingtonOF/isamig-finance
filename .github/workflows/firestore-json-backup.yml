@@ -1,0 +1,26 @@
+name: Firestore JSON backup (one-off)
+on:
+  push:
+    branches: [chore/migration-dry-run]
+    paths: [.github/workflows/firestore-json-backup.yml]
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/chore/migration-dry-run'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chore/migration-dry-run
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run JSON backup
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          pip install 'firebase-admin>=6,<8'
+          python scripts/firestore_json_backup.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firestore-json-backup
+          path: backup/
