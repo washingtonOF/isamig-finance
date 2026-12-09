@@ -115,6 +115,25 @@ service cloud.firestore {
    allow list: if (master() || administrative()) && request.query.limit <= 100;
    allow write: if false;
   }
+  // Balance refresh requests are written only by Master / Administrativo
+  // from the Vinas portal. The scheduled balance workflow (service account)
+  // reads and marks them; it bypasses these rules.
+  match /balance_refresh_requests/{id} {
+   allow get: if master() || administrative();
+   allow create: if (master() || administrative())
+     && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy'])
+     && request.resource.data.keys().hasAll(['status','requestedAt','requestedBy'])
+     && request.resource.data.status == 'pending'
+     && request.resource.data.requestedBy == request.auth.uid
+     && request.resource.data.requestedAt == request.time;
+   allow update: if (master() || administrative())
+     && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy'])
+     && request.resource.data.keys().hasAll(['status','requestedAt','requestedBy'])
+     && request.resource.data.status == 'pending'
+     && request.resource.data.requestedBy == request.auth.uid
+     && request.resource.data.requestedAt == request.time;
+   allow delete: if false;
+  }
   match /finance_public/{period} {
    allow get: if master() || approved();
    allow list, write: if false;
