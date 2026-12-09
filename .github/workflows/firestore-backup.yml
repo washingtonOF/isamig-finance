@@ -25,6 +25,17 @@ jobs:
           set -eu
           BUCKET="$(gcloud storage buckets list --project=vinnas-del-mar-finance --format='value(name)' | grep -E '\.appspot\.com$' | head -n 1)"
           if [ -z "$BUCKET" ]; then BUCKET="$(gcloud storage buckets list --project=vinnas-del-mar-finance --format='value(name)' | head -n 1)"; fi
+          if [ -z "$BUCKET" ]; then
+            LOC="$(gcloud firestore databases describe --project=vinnas-del-mar-finance --format='value(locationId)')"
+            case "$LOC" in
+              nam5) GCSLOC="US" ;;
+              eur3) GCSLOC="EU" ;;
+              *) GCSLOC="$LOC" ;;
+            esac
+            echo "Nenhum bucket encontrado. Criando bucket padrao em $GCSLOC (Firestore em $LOC)"
+            BUCKET="vinnas-del-mar-finance.appspot.com"
+            gcloud storage buckets create "gs://$BUCKET" --project=vinnas-del-mar-finance --location="$GCSLOC"
+          fi
           echo "Bucket: $BUCKET"
           STAMP="$(date -u +%Y%m%d-%H%M%S)"
           DEST="gs://$BUCKET/firestore-backup-$STAMP"
