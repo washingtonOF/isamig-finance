@@ -1,5 +1,7 @@
 import re
 
+from document_hash import document_key, stored_document_key
+
 def normalize_cpf(value):
     digits = re.sub(r"[^0-9]", "", str(value or ""))
     if len(digits) != 11 or len(set(digits)) == 1:
@@ -11,11 +13,25 @@ def normalize_cpf(value):
     return digits
 
 def resolve_registration(cpf, residents):
-    normalized = normalize_cpf(cpf)
-    if not normalized:
+    """Match a registration request against the resident registry.
+
+    ``cpf`` may be a plaintext CPF string (submitted by the user) or a
+    record carrying a ``cpfKey`` (e.g. a registration claim whose
+    plaintext CPF was already scrubbed by the processor). Matching is
+    always done by HMAC key (residents["cpfKey"]); the legacy plaintext
+    "cpf" field in a resident record is still accepted only until the
+    migration (scripts/migrate_remove_plaintext_cpf.py) removes it.
+    The comparison never exposes which form matched.
+    """
+    if isinstance(cpf, dict):
+        key = stored_document_key(cpf)
+    else:
+        normalized = normalize_cpf(cpf)
+        key = document_key(normalized) if normalized else None
+    if not key:
         return {"status": "invalid"}
     matches = [(unit, data) for unit, data in residents.items()
-               if normalize_cpf(data.get("cpf")) == normalized]
+               if stored_document_key(data) == key]
     if not matches:
         return {"status": "not_found"}
     if len(matches) != 1 or matches[0][0] == "204":

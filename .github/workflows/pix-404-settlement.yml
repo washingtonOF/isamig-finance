@@ -18,6 +18,7 @@ jobs:
       CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
       CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
       CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
+      CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +34,7 @@ jobs:
           export CORA_CERT_PATH="$d/cert" CORA_KEY_PATH="$d/key"
           python - <<'PY'
           from cora_client import CoraClient
+          from document_hash import document_key
           from finance_pagination import collect_pages
           from datetime import date,timedelta,datetime
           from zoneinfo import ZoneInfo
@@ -70,7 +72,9 @@ jobs:
                       t=r.get("transaction",{})
                       p=t.get("counterParty") or {}
                       identity="".join(ch for ch in str(p.get("identity") or "") if ch.isdigit())
-                      identity_key=hashlib.sha256(identity.encode()).hexdigest() if len(identity)==11 else None
+                      # HMAC key (document_hash): a plain SHA-256 of a CPF
+                      # is reversible by dictionary. Requires CPF_PEPPER.
+                      identity_key=document_key(identity, lengths=(11,)) if len(identity)==11 else None
                       if (r.get("type")=="CREDIT" and t.get("type")=="PIX" and r.get("amount")==25000
                           and identity_key==payer
                           and not any(x in norm(str(t.get("description",""))) for x in ("md06","estorno","devolucao","refund","reversal"))):

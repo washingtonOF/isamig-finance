@@ -14,6 +14,7 @@ jobs:
       CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
       CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
       CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
+      CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
     steps:
       - uses: actions/checkout@v4
         with:

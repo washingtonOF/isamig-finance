@@ -6,6 +6,28 @@
 - finance_public/{YYYY-MM}: somente totais consolidados, sem nomes, CPF, identificadores bancários ou descrições livres.
 - finance_units/{unit}/months/{YYYY-MM}: somente boletos com vínculo cadastral confirmado; nunca inferir autorização apenas pelo nome do pagador.
 - Não publicar resposta bancária bruta, tokens ou dados pessoais em logs, artefatos ou Git.
+- CPF/CNPJ nunca é persistido em claro no Firestore: o identificador
+  armazenado é o HMAC-SHA-256 dos dígitos, calculado por
+  `document_hash.document_key()` com o pepper da variável de ambiente
+  `CPF_PEPPER` (ou `DOCUMENT_PEPPER`). Um SHA-256 puro é reversível
+  por dicionário e não deve ser usado para documentos. Sem o pepper
+  configurado, os syncs falham explicitamente (fail-closed) em vez de
+  gravar um identificador sem chave.
+- O pepper vive fora do repositório: em produção, no GitHub Secret
+  `CPF_PEPPER` (injetado como variável de ambiente pelos workflows) e,
+  preferencialmente, no Google Secret Manager. Nunca commitar o pepper,
+  nem usar o pepper de teste (`conftest.py`) fora dos testes.
+- Dados já gravados antes desta mudança usam chaves SHA-256 puras e
+  ainda contêm CPF em claro em `cora_import_private`, `residents` e
+  `registration_claims`. Eles precisam ser migrados por
+  `scripts/migrate_remove_plaintext_cpf.py` (dry-run por padrão; exige
+  backup verificado e `--apply --yes`) antes que os campos em claro
+  sejam removidos. Até a migração, o código aceita o campo legado
+  `cpf` apenas para derivar a nova chave; nenhuma escrita nova grava
+  CPF em claro.
+- As regras do Firestore (`firestore.rules`) ainda exigem o campo
+  `cpf` em `residents` e `registration_claims`: ao migrar, atualizar
+  as regras e o portal junto para aceitar `cpfKey` no lugar de `cpf`.
 - Não substituir dados existentes por resultados parciais, paginação incompleta ou falhas.
 - Validar moeda, unidade monetária, datas, status, paginação e identificadores antes de gravar.
 - Registrar data da última sincronização bem-sucedida; distinguir saldo indisponível de zero.

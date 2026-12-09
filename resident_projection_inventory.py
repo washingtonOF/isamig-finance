@@ -1,4 +1,5 @@
-from resident_invoice_projection import RESIDENT_UNITS,payer_key
+from document_hash import stored_document_key
+from resident_invoice_projection import RESIDENT_UNITS
 
 def inventory(db,auth):
     links={s.id:s.to_dict() for s in db.collection("unit_payer_links").stream()}
@@ -9,7 +10,7 @@ def inventory(db,auth):
         if a.get("status")=="approved": accounts.setdefault(a.get("unit"),[]).append((s.id,a))
     for unit in sorted(RESIDENT_UNITS):
         reg=residents.get(unit,{})
-        payer=payer_key(reg.get("cpf"))
+        payer=stored_document_key(reg)
         candidates=accounts.get(unit,[])
         if unit in ("401","501"): reason="shared_agreement_review"
         elif not payer or links.get(unit,{}).get("payer")!=payer: reason="missing_or_mismatched_link"
