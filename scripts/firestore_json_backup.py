@@ -13,6 +13,12 @@
     script refuses to run against any other project.
   * The log prints ONLY collection names and document counts. It never
     prints document values, CPFs, e-mails or phone numbers.
+  * NO streaming reads: this script deliberately avoids
+    collection.stream() (RunQuery streaming RPC). With firebase-admin
+    7.x the streaming path crashes with
+    "ABORTED: '_UnaryStreamMultiCallable' object has no attribute
+    '_retry'". All reads use unary calls instead: list_documents()
+    (ListDocuments) and doc_ref.get() (GetDocument).
 
 Run from the repository root:
   python scripts/firestore_json_backup.py [--out-dir backup]
@@ -73,7 +79,7 @@ def _dump_document(doc_ref):
     subcollections = {}
     for sub in doc_ref.collections():
         subcollections[sub.id] = [
-            _dump_document(child.reference) for child in sub.stream()
+            _dump_document(child.reference) for child in sub.list_documents()
         ]
     return {"id": doc_ref.id, "data": _to_jsonable(data), "subcollections": subcollections}
 
@@ -129,7 +135,7 @@ def main(argv=None):
         total_documents = 0
         for collection in db.collections():
             documents = [
-                _dump_document(doc.reference) for doc in collection.stream()
+                _dump_document(doc.reference) for doc in collection.list_documents()
             ]
             count = _count_documents(documents)
             total_documents += count
