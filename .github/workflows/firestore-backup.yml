@@ -1,0 +1,34 @@
+name: Firestore backup (one-off)
+on:
+  push:
+    branches: [chore/migration-dry-run]
+    paths:
+      - '.github/workflows/firestore-backup.yml'
+permissions:
+  contents: read
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/chore/migration-dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Export Firestore to Cloud Storage
+        run: |
+          set -eu
+          BUCKET="$(gcloud storage buckets list --project=vinnas-del-mar-finance --format='value(name)' | grep -E '\.appspot\.com$' | head -n 1)"
+          if [ -z "$BUCKET" ]; then BUCKET="$(gcloud storage buckets list --project=vinnas-del-mar-finance --format='value(name)' | head -n 1)"; fi
+          echo "Bucket: $BUCKET"
+          STAMP="$(date -u +%Y%m%d-%H%M%S)"
+          DEST="gs://$BUCKET/firestore-backup-$STAMP"
+          echo "Destino: $DEST"
+          gcloud firestore export "$DEST" --project=vinnas-del-mar-finance
+          echo "Export concluido. Verificando arquivos:"
+          gcloud storage ls "$DEST/" | head -20
