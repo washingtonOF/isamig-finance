@@ -27,8 +27,8 @@ jobs:
           python-version: '3.12'
       - run: pip install 'firebase-admin>=6,<8'
       - env:
-                CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
-                        run: python -m unittest -v test_resident_invoice_projection
+          CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
+        run: python -m unittest -v test_resident_invoice_projection
       - name: Publish verified own-unit projections
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
