@@ -54,3 +54,24 @@ class ContactTests(unittest.TestCase):
         records["users"]["status"] = "pending"
         self.assertEqual(self.invoke(db, tx), "access_not_approved")
         tx.update.assert_not_called()
+
+    def test_approved_with_cpf_key_only(self):
+        # Migrated records: no plaintext "cpf" anywhere, only HMAC keys.
+        from document_hash import document_key
+        key = document_key("52998224725")
+        db, tx, records, refs = self.setup_case()
+        records["registration_claims"] = {"cpfKey": key, "phone": "85999990000",
+                                          "email": "test@example.com", "whatsapp": True}
+        records["residents"] = {"cpfKey": key, "phone": "8500000000"}
+        self.assertEqual(self.invoke(db, tx), "applied")
+
+    def test_changed_identity_with_cpf_key(self):
+        from document_hash import document_key
+        db, tx, records, refs = self.setup_case()
+        records["registration_claims"] = {"cpfKey": document_key("52998224725"),
+                                          "phone": "85999990000",
+                                          "email": "test@example.com", "whatsapp": True}
+        records["residents"] = {"cpfKey": document_key("11111111111"),
+                                "phone": "8500000000"}
+        self.assertEqual(self.invoke(db, tx), "identity_changed")
+        tx.update.assert_not_called()

@@ -2,6 +2,7 @@ from collections import Counter
 from hashlib import sha256
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+from document_hash import document_key
 from finance_pagination import collect_pages
 from resident_invoice_projection import RESIDENT_UNITS
 from google.cloud import firestore
@@ -9,8 +10,15 @@ from google.cloud import firestore
 FORTALEZA = ZoneInfo("America/Fortaleza")
 
 
-def counterparty_document_key(party):
-    """Return a privacy-preserving CPF/CNPJ key for a bank counterparty."""
+def counterparty_document_key(party, *, pepper=None):
+    """Return a privacy-preserving CPF/CNPJ key for a bank counterparty.
+
+    The key is HMAC-SHA-256 of the document digits, keyed with the
+    configured pepper (see document_hash). A plain SHA-256 is NOT used:
+    CPF/CNPJ numbers are enumerable, so an unkeyed hash is reversible
+    with a dictionary attack. Raises RuntimeError when no pepper is
+    configured; pass ``pepper`` explicitly only in tests.
+    """
     if not isinstance(party, dict):
         return None
     document = party.get("document")
@@ -20,10 +28,7 @@ def counterparty_document_key(party):
         identity = document
     if not isinstance(identity, str):
         return None
-    digits = "".join(character for character in identity if character.isdigit())
-    if len(digits) not in (11, 14):
-        return None
-    return sha256(digits.encode()).hexdigest()
+    return document_key(identity, pepper=pepper)
 
 
 def local_payment_day(value):

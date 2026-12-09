@@ -3,8 +3,10 @@ from registration_validation import normalize_cpf, resolve_registration
 
 REAL_UNITS = {"101","102","103","104","201","202","203","204","301","302","303","304","401","402","403","404","501","502","503","504","601","602"}
 
-def eligible(cpf, email, residents):
-    result = resolve_registration(cpf, residents)
+def eligible(claim, email, residents):
+    # ``claim`` is the whole registration claim record (it may carry only
+    # a "cpfKey" if its plaintext CPF was already scrubbed).
+    result = resolve_registration(claim, residents)
     unit = result.get("unit")
     if result["status"] != "matched" or unit not in REAL_UNITS - {"204"}:
         return None
@@ -23,9 +25,9 @@ def grant(tx, db, uid, email):
     if decision_ref.get(transaction=tx).exists or db.collection("registration_delete_requests").document(uid).get(transaction=tx).exists or db.collection("test_access").document(uid).get(transaction=tx).exists:
         return
     residents = {d.id:d.to_dict() for d in db.collection("residents").stream(transaction=tx)}
-    unit = eligible(claim.get("cpf"), email, residents)
+    unit = eligible(claim, email, residents)
     if not unit:
-        result = resolve_registration(claim.get("cpf"), residents)
+        result = resolve_registration(claim, residents)
         reason = "email_mismatch" if result.get("status") == "matched" else result.get("status", "review")
         tx.set(db.collection("registration_review_private").document(uid), {"result": {**result, "autoReason": reason}, "processedAt": firestore.SERVER_TIMESTAMP})
         return

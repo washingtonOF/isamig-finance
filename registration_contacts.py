@@ -1,5 +1,5 @@
 from firebase_admin import firestore
-from registration_validation import resolve_registration, normalize_cpf
+from document_hash import stored_document_key
 
 @firestore.transactional
 def apply_contacts(transaction, db, uid):
@@ -22,8 +22,12 @@ def apply_contacts(transaction, db, uid):
         return "access_not_approved"
     resident_ref = db.collection("residents").document(unit)
     resident = resident_ref.get(transaction=transaction).to_dict() or {}
-    cpf = normalize_cpf(claim.get("cpf"))
-    if not cpf or normalize_cpf(resident.get("cpf")) != cpf:
+    # Compare HMAC keys, not plaintext CPFs. Both sides accept the stored
+    # "cpfKey" field, falling back to the legacy plaintext "cpf" only
+    # until the migration removes it.
+    claim_key = stored_document_key(claim)
+    resident_key = stored_document_key(resident)
+    if not claim_key or not resident_key or claim_key != resident_key:
         return "identity_changed"
     phone, email, whatsapp = claim.get("phone"), claim.get("email"), claim.get("whatsapp")
     if not isinstance(phone, str) or not phone.isascii() or not phone.isdigit() or not 10 <= len(phone) <= 13:

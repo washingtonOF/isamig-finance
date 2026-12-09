@@ -33,3 +33,8 @@ class ProjectionTests(unittest.TestCase):
     def test_scope(self):
         self.rows[0]["due_date"]="2026-10-31"
         self.assertEqual(self.run_projection()["invoices"],[])
+    def test_registry_with_cpf_key_only(self):
+        # Migrated registry: no plaintext "cpf", only the HMAC "cpfKey".
+        self.registry={"cpfKey":self.payer,"email":"pilot@example.invalid"}
+        result=self.run_projection()
+        self.assertEqual(len(result["invoices"]),1)

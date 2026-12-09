@@ -2,7 +2,8 @@
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from google.cloud import firestore
-from resident_invoice_projection import project, payer_key, RESIDENT_UNITS
+from document_hash import document_key, stored_document_key
+from resident_invoice_projection import project, RESIDENT_UNITS
 from cora_client import CoraClient
 from resident_payment_validation import valid_pix
 from finance_classification import classify_invoice
@@ -29,7 +30,7 @@ def sync(db, auth, confirmed_from, month, unit="102"):
     link=db.collection("unit_payer_links").document(unit).get().to_dict() or {}
     payer=link.get("payer")
     registry=db.collection("residents").document(unit).get().to_dict() or {}
-    if not payer or payer_key(registry.get("cpf"))!=payer or registry.get("email")!=identity.email:
+    if not payer or stored_document_key(registry)!=payer or registry.get("email")!=identity.email:
         raise ValueError("Identity mismatch")
     client=CoraClient()
     details={}
@@ -39,7 +40,7 @@ def sync(db, auth, confirmed_from, month, unit="102"):
         time.sleep(5)
         detail=client.invoice_details(row["id"])
         document=(detail.get("customer") or {}).get("document") or {}
-        if detail.get("id")!=row["id"] or payer_key(document.get("identity"))!=payer:
+        if detail.get("id")!=row["id"] or document_key(document.get("identity"))!=payer:
             raise ValueError("Detail identity mismatch")
         services=detail.get("services") or []
         description="; ".join(str(x.get("name",""))[:255] for x in services if isinstance(x,dict))[:500]
