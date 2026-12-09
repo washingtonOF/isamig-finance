@@ -6,6 +6,7 @@ from google.oauth2 import service_account
 from google.cloud import firestore
 from cora_client import CoraClient
 from cora_boleto import boleto_link, safe_boleto_url
+from document_hash import document_key
 from finance_pagination import collect_pages
 from finance_classification import classify_invoice, summarize_invoices
 
@@ -115,13 +116,17 @@ def main():
                     digits = "".join(ch for ch in str(identity) if ch in "0123456789")
                     name = customer.get("name")
                     if len(digits) in (11, 14) and isinstance(name, str) and name.strip():
-                        payer = hashlib.sha256(digits.encode()).hexdigest()
+                        # HMAC key (document_hash): never a plain SHA-256 of
+                        # the document, which is reversible by dictionary.
+                        # The document id IS the key; the plaintext document,
+                        # e-mail and phone are NOT persisted -- the payer name
+                        # is the only personal data this import still stores,
+                        # because statement_sync displays it as payerName.
+                        payer = document_key(digits)
                         candidate = db.collection("cora_import_private").document(payer)
                         if candidate not in candidates and not candidate.get().exists:
                             candidates[candidate] = {
-                                "name": name.strip(), "document": digits,
-                                "email": customer.get("email") if isinstance(customer.get("email"), str) else "",
-                                "phone": customer.get("telephone") if isinstance(customer.get("telephone"), str) else "",
+                                "name": name.strip(),
                                 "suggestedUnit": None, "source": "cora",
                                 "status": "pending_review", "importedAt": firestore.SERVER_TIMESTAMP,
                             }
