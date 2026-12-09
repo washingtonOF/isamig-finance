@@ -32,7 +32,8 @@ jobs:
           CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
           CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
           CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
-        run: |
+          CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
+          run: |
           set -eu
           umask 077
           tempdir="$(mktemp -d)"
