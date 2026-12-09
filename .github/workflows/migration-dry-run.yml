@@ -1,6 +1,8 @@
 name: Migration dry-run (one-off)
 on:
   workflow_dispatch:
+  push:
+    branches: [chore/migration-dry-run]
 permissions:
   contents: read
 jobs:
