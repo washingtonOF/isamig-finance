@@ -22,4 +22,4 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
-        run: python scripts/migrate_remove_plaintext_cpf.py
+        run: python scripts/migrate_remove_plaintext_cpf.py --apply --yes
