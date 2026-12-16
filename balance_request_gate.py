@@ -30,7 +30,7 @@ from google.cloud import firestore
 PROJECT_ID = "vinnas-del-mar-finance"
 REQUEST_COLLECTION = "balance_refresh_requests"
 REQUEST_DOCUMENT = "current"
-MAX_REQUEST_AGE = timedelta(minutes=30)
+MAX_REQUEST_AGE = timedelta(hours=24)
 
 
 def _client():
