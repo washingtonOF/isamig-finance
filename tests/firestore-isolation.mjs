@@ -42,6 +42,18 @@ const tests=[
 ['financial history denied to resident',()=>assertFails(getDocs(query(collection(a,'finance_admin'),limit(100))))],
 ['financial history requires bounded pages',()=>assertFails(getDocs(collection(adm,'finance_admin')))],
 ['financial write denied admin',()=>assertFails(setDoc(doc(adm,'finance_admin','2026-11'),{statementSchema:2}))],
+['admin can request balance refresh repeatedly after worker marks it done',async()=>{
+ const request=doc(adm,'balance_refresh_requests','current');
+ await assertSucceeds(setDoc(request,{status:'pending',requestedAt:serverTimestamp(),requestedBy:'adm'}));
+ await env.withSecurityRulesDisabled(c=>setDoc(doc(c.firestore(),'balance_refresh_requests','current'),{
+  status:'done',requestedAt:Timestamp.now(),requestedBy:'adm',processedAt:serverTimestamp()
+ }));
+ await assertSucceeds(setDoc(request,{status:'pending',requestedAt:serverTimestamp(),requestedBy:'adm'},{merge:true}));
+ await assertFails(setDoc(request,{status:'pending',requestedAt:serverTimestamp(),requestedBy:'a'},{merge:true}));
+}],
+['resident cannot request balance refresh',()=>assertFails(setDoc(doc(a,'balance_refresh_requests','current'),{
+ status:'pending',requestedAt:serverTimestamp(),requestedBy:'a'
+}))],
 ['revoked denied',()=>assertFails(getDoc(doc(rev,'residents','104')))],
 ['anonymous denied',()=>assertFails(getDoc(doc(anon,'residents','102')))],
 ['unverified denied',()=>assertFails(getDoc(doc(ctx('a',false),'residents','102')))],
