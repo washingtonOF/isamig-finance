@@ -126,9 +126,14 @@ service cloud.firestore {
      && request.resource.data.status == 'pending'
      && request.resource.data.requestedBy == request.auth.uid
      && request.resource.data.requestedAt == request.time;
+   // The worker adds processedAt after a successful sync. Keep that
+   // server-owned field unchanged while allowing an admin to request the
+   // next refresh on the same singleton document.
    allow update: if (master() || administrative())
-     && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy'])
+     && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy','processedAt'])
      && request.resource.data.keys().hasAll(['status','requestedAt','requestedBy'])
+     && request.resource.data.get('processedAt', null) == resource.data.get('processedAt', null)
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','requestedAt','requestedBy'])
      && request.resource.data.status == 'pending'
      && request.resource.data.requestedBy == request.auth.uid
      && request.resource.data.requestedAt == request.time;
