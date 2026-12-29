@@ -111,3 +111,46 @@ def test_statement_mirror_annotates_without_rewriting_original():
     assert row["settledPeriod"] == "2026-12" and row["matchStatus"] == "matched"
     assert row["entryId"] == "entry-1" and row["amountCents"] == 25000
     assert row["description"] == "PIX recebido" and row["date"] == "2026-12-02"
+
+RESIDENT = ["Maria Clara Souza Lima"]
+
+def pix_name(name="MARIA CLARA SOUZA LIMA", **kw):
+    row = pix(**kw); del row["counterPartyKey"]; row["payerName"] = name
+    return row
+
+def test_name_fallback_matches_full_name():
+    plan = plan_settlements([pix_name()], [inv()], LINKS, {},
+                            resident_names=RESIDENT)
+    assert len(plan["matches"]) == 1
+    assert plan["matches"][0]["matchMethod"] == "payer_name"
+    assert plan["pix_without_key"] == {}
+
+def test_name_fallback_middle_omitted_and_accents():
+    plan = plan_settlements([pix_name("Maria Souza Lima")], [inv()], LINKS, {},
+                            resident_names=["Maria Clara Souza Lima"])
+    assert len(plan["matches"]) == 1
+
+def test_name_fallback_wrong_or_partial_name_never():
+    for name in ["Maria Clara Souza", "Maria Lima", "Joana Clara Souza Lima",
+                 "Maria Clara Souza Lima Silva", ""]:
+        plan = plan_settlements([pix_name(name)], [inv()], LINKS, {},
+                                resident_names=RESIDENT)
+        assert plan["matches"] == [], name
+
+def test_name_fallback_blocked_when_other_unit_same_name():
+    plan = plan_settlements([pix_name()], [inv()], LINKS, {},
+                            resident_names=RESIDENT,
+                            other_resident_names=["Maria Clara Souza Lima"])
+    assert plan["matches"] == []
+
+def test_document_key_present_wrong_never_name_fallback():
+    row = pix(key="c" * 64); row["payerName"] = RESIDENT[0]
+    plan = plan_settlements([row], [inv()], LINKS, {}, resident_names=RESIDENT)
+    assert plan["matches"] == []
+
+def test_name_reversal_debit_blocks():
+    debit = pix_name(kind="debit", entry="e9", day="2027-01-07")
+    plan = plan_settlements([pix_name(), debit], [inv()], LINKS, {},
+                            resident_names=RESIDENT)
+    assert plan["matches"] == []
+    assert plan["review"][0]["reason"] == "possible_reversal"
