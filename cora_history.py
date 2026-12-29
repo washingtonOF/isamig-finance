@@ -81,6 +81,14 @@ def main():
             amounts = summarize_amounts(rows, today)
             if amounts is None:
                 raise ValueError("Invalid invoice amounts")
+            # Internal direct-Pix settlement (unit 404) is reflected in the
+            # admin totals when the settled boleto is in this period's rows;
+            # the Cora invoice itself stays open (read-only integration).
+            from pix404_settlement import adjust_admin_totals
+            settlement = db.collection("finance_admin").document(
+                "direct_pix_404_" + period).get().to_dict()
+            counts, amounts, _adjusted = adjust_admin_totals(
+                rows, settlement, today, counts, amounts)
 
             invoices = {}
             candidates = {}

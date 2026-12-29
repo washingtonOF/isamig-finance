@@ -1,0 +1,80 @@
+from datetime import date
+from pix404_settlement import plan_settlements, adjust_admin_totals, receipt_key
+
+PAYER = "a" * 64
+LINKS = {"404": PAYER, "204": "b" * 64}
+
+def pix(entry="e1", day="2027-01-05", amount=25000, key=PAYER, kind="credit"):
+    return {"entryId": entry, "date": day, "type": kind,
+            "transactionType": "PIX", "amountCents": amount,
+            "counterPartyKey": key, "description": "Pix recebido"}
+
+def inv(i="i1", due="2027-01-01", amount=25000, status="OPEN"):
+    return {"id": i, "due_date": due, "total_amount": amount, "status": status}
+
+def test_unique_match_pending_boleto():
+    plan = plan_settlements([pix()], [inv()], LINKS, {})
+    assert len(plan["matches"]) == 1
+    m = plan["matches"][0]
+    assert m["period"] == "2027-01" and m["pixDate"] == "2027-01-05"
+    assert m["receiptKey"] == receipt_key("e1")
+
+def test_wrong_payer_or_amount_never_matches():
+    plan = plan_settlements([pix(key="c" * 64), pix("e2", amount=24900)],
+                            [inv()], LINKS, {})
+    assert plan["matches"] == []
+
+def test_shared_payer_blocks():
+    plan = plan_settlements([pix()], [inv()], {"404": PAYER, "401": PAYER}, {})
+    assert plan["matches"] == [] and plan["review"][0]["reason"] == "payer_not_unique"
+
+def test_two_pix_same_boleto_ambiguous():
+    plan = plan_settlements([pix("e1"), pix("e2", "2027-01-06")], [inv()], LINKS, {})
+    assert plan["matches"] == []
+    assert all(r["reason"] == "ambiguous_candidates" for r in plan["review"])
+
+def test_two_boletos_in_window_ambiguous():
+    plan = plan_settlements([pix()], [inv(), inv("i2", "2026-12-01", status="LATE")],
+                            LINKS, {})
+    assert plan["matches"] == []
+
+def test_outside_window_no_match():
+    plan = plan_settlements([pix(day="2027-03-01")], [inv()], LINKS, {})
+    assert plan["matches"] == [] and plan["review"][0]["reason"] == "no_open_boleto"
+
+def test_already_settled_idempotent():
+    existing = {"2027-01": {"status": "paid", "invoiceId": "i1",
+                            "receiptKey": receipt_key("e1")}}
+    plan = plan_settlements([pix()], [inv(status="LATE")], LINKS, existing)
+    assert plan["matches"] == [] and len(plan["already"]) == 1
+
+def test_unallocated_period_can_be_settled():
+    existing = {"2027-01": {"status": "unallocated"}}
+    plan = plan_settlements([pix()], [inv()], LINKS, existing)
+    assert len(plan["matches"]) == 1 and plan["matches"][0]["overwriteUnallocated"]
+
+def test_pix_without_key_reported_not_matched():
+    row = pix(); del row["counterPartyKey"]
+    plan = plan_settlements([row], [inv()], LINKS, {})
+    assert plan["matches"] == [] and plan["pix_without_key"] == {"2027-01": 1}
+
+def test_reversal_debit_blocks():
+    plan = plan_settlements([pix(), pix("e9", "2027-01-07", kind="debit")],
+                            [inv()], LINKS, {})
+    assert plan["matches"] == []
+    assert plan["review"][0]["reason"] == "possible_reversal"
+
+def test_paid_or_cancelled_boleto_not_candidate():
+    plan = plan_settlements([pix()], [inv(status="PAID")], LINKS, {})
+    assert plan["matches"] == []
+
+def test_adjust_admin_totals():
+    rows = [inv(status="LATE")]
+    counts = {"paid": 0, "cancelled": 0, "overdue": 1, "pending": 0, "unclassified": 0}
+    amounts = {"total": 25000, "paid": 0, "pending": 0, "overdue": 25000,
+               "cancelled": 0, "paidNominal": 0}
+    settlement = {"status": "paid", "invoiceId": "i1", "amountCents": 25000}
+    counts, amounts, adjusted = adjust_admin_totals(
+        rows, settlement, date(2027, 1, 10), counts, amounts)
+    assert adjusted and counts["paid"] == 1 and counts["overdue"] == 0
+    assert amounts["paid"] == 25000 and amounts["overdue"] == 0
