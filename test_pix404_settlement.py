@@ -33,8 +33,17 @@ def test_two_pix_same_boleto_ambiguous():
     assert plan["matches"] == []
     assert all(r["reason"] == "ambiguous_candidates" for r in plan["review"])
 
-def test_two_boletos_in_window_ambiguous():
+def test_same_month_boleto_has_priority_over_window():
+    # Pix 2027-01-05 settles the January boleto, paid on the Pix date,
+    # even with an older open boleto inside the wider window.
     plan = plan_settlements([pix()], [inv(), inv("i2", "2026-12-01", status="LATE")],
+                            LINKS, {})
+    assert len(plan["matches"]) == 1
+    assert plan["matches"][0]["period"] == "2027-01"
+    assert plan["matches"][0]["pixDate"] == "2027-01-05"
+
+def test_two_same_month_boletos_ambiguous():
+    plan = plan_settlements([pix()], [inv(), inv("i2", "2027-01-10")],
                             LINKS, {})
     assert plan["matches"] == []
 

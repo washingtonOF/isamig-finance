@@ -111,10 +111,16 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
             result["already"].append(
                 {"period": settled_receipts[key], "pixDate": day.isoformat()})
             continue
-        cands = [inv for due, inv in open_invoices
-                 if inv["id"] not in settled_invoices
-                 and day - timedelta(days=WINDOW_BEFORE_DAYS) <= due
-                 <= day + timedelta(days=WINDOW_AFTER_DAYS)]
+        window = [inv for due, inv in open_invoices
+                  if inv["id"] not in settled_invoices
+                  and day - timedelta(days=WINDOW_BEFORE_DAYS) <= due
+                  <= day + timedelta(days=WINDOW_AFTER_DAYS)]
+        # Owner rule: the boleto of the Pix month is settled, paid on the
+        # Pix date. Same-month candidates take priority over the wider
+        # window; the window is only a fallback when that month has none.
+        same_month = [inv for inv in window
+                      if str(inv["due_date"])[:7] == day.strftime("%Y-%m")]
+        cands = same_month or window
         pix_candidates[key] = (day, row, cands)
         for inv in cands:
             invoice_candidates[inv["id"]].append(key)
