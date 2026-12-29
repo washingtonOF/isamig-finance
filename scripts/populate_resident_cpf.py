@@ -14,7 +14,10 @@ and nothing else:
     payer name from cora_import_private. Existing fields are preserved;
     a missing ficha is created with schema defaults.
   * Units without a link, with a shared payer, or without a usable boleto
-    are reported by unit/status only -- never guessed.
+    are reported by unit/status only -- never guessed. Sole exception,
+    explicitly authorized 2026-12-28: units 401 and 501 share one payer
+    and both fichas receive that payer's CPF, but only after validating
+    the payer's first name is Michael (name itself is never logged).
 
 Logs print ONLY unit, status and counts. CPFs and names are never printed,
 logged or stored anywhere except residents/{unit}.cpf itself.
@@ -31,6 +34,7 @@ import json
 import os
 import sys
 import time
+import unicodedata
 from urllib.error import HTTPError
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,6 +46,21 @@ UNITS = [str(u) for u in (
     101, 102, 103, 104, 201, 202, 203, 204, 301, 302, 303, 304,
     401, 402, 403, 404, 501, 502, 503, 504, 601, 602,
 )]
+# Authorized shared-payer pair: both units get the shared payer's CPF,
+# only if the payer's first name validates as Michael.
+SHARED_PAIR = frozenset(("401", "501"))
+SHARED_FIRST_NAME = "michael"
+
+
+def _first_name_is(name, expected):
+    if not isinstance(name, str):
+        return False
+    tokens = name.strip().split()
+    if not tokens:
+        return False
+    first = unicodedata.normalize("NFKD", tokens[0])
+    first = "".join(ch for ch in first if not unicodedata.combining(ch))
+    return first.casefold() == expected
 
 
 def valid_cpf(digits):
@@ -86,7 +105,7 @@ def _invoice_ids(db, payer, limit=5):
 
 
 def _fetch_document(client, invoice_ids, payer):
-    """Return validated CPF digits for the linked payer, or (None, status)."""
+    """Return (digits, status, payer_name); name is for validation only."""
     saw_document = False
     for invoice_id in invoice_ids:
         try:
@@ -105,13 +124,14 @@ def _fetch_document(client, invoice_ids, payer):
             continue
         saw_document = True
         if len(digits) == 14:
-            return None, "cnpj_not_cpf"
+            return None, "cnpj_not_cpf", None
         if len(digits) != 11 or not valid_cpf(digits):
-            return None, "invalid_cpf"
+            return None, "invalid_cpf", None
         if document_key(digits) != payer:
-            return None, "payer_mismatch"
-        return digits, "ok"
-    return None, "no_document_in_boleto" if saw_document else "boleto_not_found"
+            return None, "payer_mismatch", None
+        name = customer.get("name") if isinstance(customer, dict) else None
+        return digits, "ok", name if isinstance(name, str) else None
+    return None, ("no_document_in_boleto" if saw_document else "boleto_not_found"), None
 
 
 def run(db, client, apply=False):
@@ -135,17 +155,29 @@ def run(db, client, apply=False):
         if not payer:
             results[unit] = "no_link"
             continue
-        if len(payer_units[payer]) > 1:
+        shared = len(payer_units[payer]) > 1
+        if shared and not (unit in SHARED_PAIR
+                           and set(payer_units[payer]) == SHARED_PAIR):
             results[unit] = "shared_payer_needs_review"
             continue
         invoice_ids = _invoice_ids(db, payer)
         if not invoice_ids:
             results[unit] = "no_boleto"
             continue
-        digits, status = _fetch_document(client, invoice_ids, payer)
+        digits, status, payer_name = _fetch_document(client, invoice_ids, payer)
         if digits is None:
             results[unit] = status
             continue
+        if shared:
+            # Validate first name Michael via boleto detail, falling back
+            # to the imported payer name; never log either name.
+            if not _first_name_is(payer_name, SHARED_FIRST_NAME):
+                imported = db.collection("cora_import_private").document(payer).get()
+                imported_name = (imported.to_dict() or {}).get("name") \
+                    if imported.exists else None
+                if not _first_name_is(imported_name, SHARED_FIRST_NAME):
+                    results[unit] = "shared_payer_name_mismatch"
+                    continue
         if not apply:
             results[unit] = "would_write"
             continue
