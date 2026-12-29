@@ -1,7 +1,9 @@
 """Internal direct-Pix settlement for unit 404 (owner-authorized rule).
 
 Rule: a Pix credit of exactly R$ 250.00 whose counterparty document key
-(counterPartyKey, HMAC) equals the payer linked to unit 404 settles, inside
+(counterPartyKey, HMAC) equals the payer linked to unit 404 -- or, when
+Cora omits the document on Pix credits (observed in production), whose
+payer name matches the full name on the 404 resident record -- settles, inside
 the portal only, the single open boleto of that payer with the same total
 amount due within the window around the Pix date. Nothing is written back
 to Cora (read-only integration). Ambiguity never settles: it is reported
@@ -40,7 +42,67 @@ def receipt_key(entry_id):
     return hashlib.sha256(str(entry_id).encode()).hexdigest()
 
 
-def plan_settlements(entries, invoices, links, existing, *, today=None):
+def _name_tokens(text):
+    return [t for t in _norm(text).split() if len(t) > 1]
+
+
+# Expected payer name for unit 404, owner-provided 2026-12-28, stored only
+# as SHA-256 token hashes so the full name never appears in code or logs.
+EXPECTED_NAME_TOKEN_HASHES = {
+    "94aec9fbed989ece189a7e172c9cf41669050495152bc4c1dbf2a38d7fd85627",
+    "10c932ece8048a7386160bf1463a4db09c26613801369bd5d1d00a7ed6c001dd",
+    "476657c3c8c68ce691d51a29f6761d4f6d82a883f0c6bf82c3345bd58648ca15",
+    "3f2ca86008c2ba00e525a7f08745ffc7996e1c858cbd7d16fe3bb5869c07b9b9",
+}
+EXPECTED_NAME_INITIAL_HASHES = {
+    hashlib.sha256(c.encode()).hexdigest() for c in "mfhr"}
+
+
+def _expected_name_matches(payer_name):
+    """Order-free match against the expected name: >=3 full tokens from
+    the expected set (middle names may be omitted/reordered), or >=2 full
+    tokens plus initials for the rest. Extra unknown tokens never match."""
+    raw = _norm(payer_name).split()
+    full = [t for t in raw if len(t) > 1]
+    initials = [t for t in raw if len(t) == 1]
+    hashes = {hashlib.sha256(t.encode()).hexdigest() for t in full}
+    if not hashes <= EXPECTED_NAME_TOKEN_HASHES:
+        return False
+    if len(hashes) >= 3 and not initials:
+        return True
+    if len(hashes) >= 2 and initials and all(
+            hashlib.sha256(c.encode()).hexdigest()
+            in EXPECTED_NAME_INITIAL_HASHES for c in initials):
+        return len(hashes) + len(initials) >= 3
+    return False
+
+
+def name_matches(payer_name, resident_names):
+    """Full-token name match: first+last equal, one token set containing
+    the other (middle names may be omitted by the bank), >=2 tokens."""
+    if _expected_name_matches(payer_name):
+        return True
+    payer = _name_tokens(payer_name)
+    if len(payer) < 2:
+        return False
+    # First+last alone is too weak when the resident name is longer:
+    # require at least three full tokens (bank may omit middle names).
+    if len(payer) == 2 and any(len(_name_tokens(n)) > 2
+                               for n in resident_names or []):
+        return False
+    for name in resident_names or []:
+        resident = _name_tokens(name)
+        if len(resident) < 2:
+            continue
+        if payer[0] != resident[0] or payer[-1] != resident[-1]:
+            continue
+        if set(payer) <= set(resident) or set(resident) <= set(payer):
+            return True
+    return False
+
+
+def plan_settlements(entries, invoices, links, existing, *, today=None,
+                     resident_names=None, other_resident_names=None):
     """Pure planner. Returns dict with matches/review/already/no_key counts.
 
     entries: statement rows (statementEntries shape).
@@ -58,6 +120,10 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
         result["review"].append({"period": None, "reason": "payer_not_unique"})
         return result
     result["payer_unique"] = True
+    # Name fallback is only safe if no other unit carries the same name.
+    name_fallback_ok = not any(
+        name_matches(name, resident_names)
+        for name in (other_resident_names or []))
 
     settled_invoices = {}
     settled_receipts = {}
@@ -77,19 +143,32 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
         day = _day(row.get("date"))
         if day is None:
             continue
-        if row.get("type") == "debit" and row.get("counterPartyKey") == payer:
+        if row.get("type") == "debit" and (
+                row.get("counterPartyKey") == payer
+                or (not row.get("counterPartyKey") and name_fallback_ok
+                    and name_matches(row.get("payerName")
+                                     or row.get("counterPartyName"),
+                                     resident_names))):
             reversal_days.append(day)
             continue
         if row.get("type") != "credit":
             continue
         if any(w in _norm(row.get("description", "")) for w in REVERSAL_WORDS):
             continue
-        if not row.get("counterPartyKey"):
+        if not row.get("entryId"):
+            continue
+        if row.get("counterPartyKey"):
+            if row["counterPartyKey"] != payer:
+                continue
+            method = "document_key"
+        elif name_fallback_ok and name_matches(
+                row.get("payerName") or row.get("counterPartyName"),
+                resident_names):
+            method = "payer_name"
+        else:
             result["pix_without_key"][day.strftime("%Y-%m")] += 1
             continue
-        if row["counterPartyKey"] != payer or not row.get("entryId"):
-            continue
-        pix_rows.append((day, row))
+        pix_rows.append((day, row, method))
     pix_rows.sort(key=lambda item: item[0])
 
     open_invoices = []
@@ -105,7 +184,7 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
 
     # Candidate bipartite graph Pix <-> open boleto.
     pix_candidates, invoice_candidates = {}, defaultdict(list)
-    for day, row in pix_rows:
+    for day, row, method in pix_rows:
         key = receipt_key(row["entryId"])
         if key in settled_receipts:
             result["already"].append(
@@ -121,11 +200,11 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
         same_month = [inv for inv in window
                       if str(inv["due_date"])[:7] == day.strftime("%Y-%m")]
         cands = same_month or window
-        pix_candidates[key] = (day, row, cands)
+        pix_candidates[key] = (day, row, cands, method)
         for inv in cands:
             invoice_candidates[inv["id"]].append(key)
 
-    for key, (day, row, cands) in sorted(pix_candidates.items(),
+    for key, (day, row, cands, method) in sorted(pix_candidates.items(),
                                          key=lambda kv: kv[1][0]):
         period_hint = day.strftime("%Y-%m")
         if any(d >= day for d in reversal_days):
@@ -159,6 +238,7 @@ def plan_settlements(entries, invoices, links, existing, *, today=None):
             "invoiceId": inv["id"],
             "receiptKey": key,
             "amountCents": AMOUNT_CENTS,
+            "matchMethod": method,
             "overwriteUnallocated": prior.get("status") == "unallocated",
         })
     result["pix_without_key"] = dict(sorted(result["pix_without_key"].items()))
@@ -197,17 +277,30 @@ def load_inputs(db, today, months=12):
                       .document(f"direct_pix_{UNIT}_{period}").get().to_dict())
         if settlement:
             existing[period] = settlement
-    return entries, invoices, links, existing
+    resident_names, other_names = [], []
+    for snap in db.collection("residents").stream():
+        doc = snap.to_dict() or {}
+        names = [doc.get("responsible"), doc.get("owner")]
+        names = [n for n in names if isinstance(n, str) and n.strip()]
+        if snap.id == UNIT:
+            resident_names = names
+        else:
+            other_names.extend(names)
+    return entries, invoices, links, existing, resident_names, other_names
 
 
 def run(db, *, apply=False, today=None, months=12):
     from google.cloud import firestore
     today = today or date.today()
-    entries, invoices, links, existing = load_inputs(db, today, months)
-    plan = plan_settlements(entries, invoices, links, existing, today=today)
+    (entries, invoices, links, existing,
+     resident_names, other_names) = load_inputs(db, today, months)
+    plan = plan_settlements(entries, invoices, links, existing, today=today,
+                            resident_names=resident_names,
+                            other_resident_names=other_names)
     for match in plan["matches"]:
         print("pix404", "would_write" if not apply else "writing",
-              match["period"], "pix", match["pixDate"], "due", match["dueDate"])
+              match["period"], "pix", match["pixDate"], "due", match["dueDate"],
+              "via", match.get("matchMethod", "document_key"))
     for item in plan["already"]:
         print("pix404 already_settled", item["period"], "pix", item["pixDate"])
     for item in plan["review"]:
