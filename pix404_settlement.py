@@ -46,9 +46,42 @@ def _name_tokens(text):
     return [t for t in _norm(text).split() if len(t) > 1]
 
 
+# Expected payer name for unit 404, owner-provided 2026-12-28, stored only
+# as SHA-256 token hashes so the full name never appears in code or logs.
+EXPECTED_NAME_TOKEN_HASHES = {
+    "94aec9fbed989ece189a7e172c9cf41669050495152bc4c1dbf2a38d7fd85627",
+    "10c932ece8048a7386160bf1463a4db09c26613801369bd5d1d00a7ed6c001dd",
+    "476657c3c8c68ce691d51a29f6761d4f6d82a883f0c6bf82c3345bd58648ca15",
+    "3f2ca86008c2ba00e525a7f08745ffc7996e1c858cbd7d16fe3bb5869c07b9b9",
+}
+EXPECTED_NAME_INITIAL_HASHES = {
+    hashlib.sha256(c.encode()).hexdigest() for c in "mfhr"}
+
+
+def _expected_name_matches(payer_name):
+    """Order-free match against the expected name: >=3 full tokens from
+    the expected set (middle names may be omitted/reordered), or >=2 full
+    tokens plus initials for the rest. Extra unknown tokens never match."""
+    raw = _norm(payer_name).split()
+    full = [t for t in raw if len(t) > 1]
+    initials = [t for t in raw if len(t) == 1]
+    hashes = {hashlib.sha256(t.encode()).hexdigest() for t in full}
+    if not hashes <= EXPECTED_NAME_TOKEN_HASHES:
+        return False
+    if len(hashes) >= 3 and not initials:
+        return True
+    if len(hashes) >= 2 and initials and all(
+            hashlib.sha256(c.encode()).hexdigest()
+            in EXPECTED_NAME_INITIAL_HASHES for c in initials):
+        return len(hashes) + len(initials) >= 3
+    return False
+
+
 def name_matches(payer_name, resident_names):
     """Full-token name match: first+last equal, one token set containing
     the other (middle names may be omitted by the bank), >=2 tokens."""
+    if _expected_name_matches(payer_name):
+        return True
     payer = _name_tokens(payer_name)
     if len(payer) < 2:
         return False
@@ -88,7 +121,7 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
         return result
     result["payer_unique"] = True
     # Name fallback is only safe if no other unit carries the same name.
-    name_fallback_ok = bool(resident_names) and not any(
+    name_fallback_ok = not any(
         name_matches(name, resident_names)
         for name in (other_resident_names or []))
 
