@@ -102,22 +102,22 @@ def sync(db, auth, confirmed_from, month, unit="102"):
                 bill["status"]=category
             bill["paidDate"]=str(paid_at or "")[:10] if category=="paid" else ""
             if direct_settlement and direct_settlement.get("invoiceId") == row["id"]:
-                if (category != "overdue"
+                if (category not in ("pending", "overdue")
                         or direct_settlement.get("amountCents") != row.get("total_amount")
                         or direct_settlement.get("unit") != unit
                         or direct_settlement.get("receiptKey") == ""
                         or not isinstance(direct_settlement.get("paidDate"), str)
                         or len(direct_settlement["paidDate"]) != 10):
-                    raise ValueError("Direct Pix settlement does not match one overdue invoice")
+                    raise ValueError("Direct Pix settlement does not match one open invoice")
                 bill["status"] = "paid"
                 bill["paidDate"] = direct_settlement["paidDate"]
                 bill["paymentMethod"] = "direct_pix"
                 bill["paymentReference"] = direct_settlement["receiptKey"]
             bill["bankCheckedAt"]=checked_at.isoformat()
-            if slip_url and status.upper() in ("OPEN","LATE","OVERDUE") and category in ("pending","overdue"):
+            if slip_url and bill["status"] in ("pending","overdue") and status.upper() in ("OPEN","LATE","OVERDUE"):
                 bill["boletoUrl"]=slip_url
                 bill["boletoExpiresAt"]=(checked_at+timedelta(minutes=30)).isoformat()
-            if pix_valid and status.upper() in ("OPEN","LATE","OVERDUE") and category in ("pending","overdue"):
+            if pix_valid and bill["status"] in ("pending","overdue") and status.upper() in ("OPEN","LATE","OVERDUE"):
                 bill["pixCode"]=pix
                 bill["pixExpiresAt"]=(checked_at+timedelta(minutes=30)).isoformat()
         payload["invoices"]=verified_bills

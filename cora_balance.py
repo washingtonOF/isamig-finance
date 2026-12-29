@@ -44,6 +44,10 @@ def main():
     sync_statement(db, client, months=1, batch=batch, today=today, expected_closing=cents)
     batch.commit()
     print("Balance and current month statement synchronized; values omitted.")
+    # Owner-authorized internal rule: Pix R$250 from the payer linked to
+    # unit 404 settles the matching open boleto inside the portal only.
+    from pix404_settlement import run as run_pix404
+    run_pix404(db, apply=True, today=today, months=12)
 if __name__=="__main__":
     try: main()
     except Exception as e:

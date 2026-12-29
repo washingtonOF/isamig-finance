@@ -100,7 +100,7 @@ def _is_confirmed_empty_statement(response, requested_start=None, requested_end=
     return response.get("entries") is None
 
 
-def build_statement(client, start, end, invoices, payers, links, link_dates=None, attributions=None):
+def build_statement(client, start, end, invoices, payers, links, link_dates=None, attributions=None, settlements=None):
     boundaries=[]
     def capture(start,end,page=1):
         response=client.statement(start,end,page=page)
@@ -192,6 +192,29 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
             row["candidateUnits"] = sorted(units)
             row["attributionKind"] = "shared_agreement"
             row["matchStatus"] = "shared_agreement_review"
+    # Owner-authorized mirror: an internal direct-Pix settlement annotates
+    # its Pix entry as linked to the unit/boleto month. Original Cora
+    # fields (entryId, date, amount, description) are never rewritten;
+    # only attribution fields are added.
+    for row in rows:
+        if row["type"] != "credit" or row["transactionType"].upper() != "PIX":
+            continue
+        key = sha256(row["entryId"].encode()).hexdigest()
+        settlement = (settlements or {}).get(key)
+        if not settlement:
+            continue
+        if (settlement.get("status") != "paid"
+                or settlement.get("unit") not in RESIDENT_UNITS
+                or settlement.get("amountCents") != row["amountCents"]
+                or settlement.get("paidDate") != row["date"]
+                or not isinstance(settlement.get("period"), str)):
+            continue
+        row["candidateUnits"] = [settlement["unit"]]
+        row["attributionKind"] = "direct_pix_settlement"
+        row["matchStatus"] = "matched"
+        row["settledUnit"] = settlement["unit"]
+        row["settledPeriod"] = settlement["period"]
+        row["paymentMethod"] = "direct_pix"
     match_counts = Counter(row["matchStatus"] for row in rows if row["type"] == "credit")
     if len(rows)>700: raise ValueError("Document size guard")
     payload={"statementSchema":2,"statementCoverageStart":start,"statementCoverageEnd":end,"statementEntries":rows,"statementTotalsCents":totals,"creditMatchCounts":dict(match_counts),"statementUpdatedAt":firestore.SERVER_TIMESTAMP}
@@ -259,12 +282,20 @@ def sync_statement(db, client, months=12, *, batch=None, today=None, expected_cl
             if isinstance(stamp, datetime) and stamp.tzinfo is not None:
                 link_dates[snap.id] = stamp.astimezone(FORTALEZA).date().isoformat()
     attributions = _load_statement_attributions(db)
+    settlements = {}
+    probe = today.replace(day=1)
+    for _ in range(months + 2):
+        doc = db.collection("finance_admin").document(
+            "direct_pix_404_" + probe.strftime("%Y-%m")).get().to_dict()
+        if doc and doc.get("status") == "paid" and isinstance(doc.get("receiptKey"), str):
+            settlements[doc["receiptKey"]] = doc
+        probe = (probe - timedelta(days=1)).replace(day=1)
     month=today.replace(day=1)
     for i in range(months):
         next_month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
         end=min(today,next_month-timedelta(days=1))
         try:
-            payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions)
+            payload = build_statement(client, month.isoformat(), end.isoformat(), invoices, payers, links, link_dates, attributions, settlements)
         except ValueError as error:
             print("Statement validation blocked:", _safe_statement_validation_reason(error))
             raise
