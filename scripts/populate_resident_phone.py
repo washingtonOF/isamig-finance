@@ -20,7 +20,9 @@ to exactly one unit, unambiguously:
   * unnamed contacts are skipped; contacts without a visible number are
     reported, not guessed.
   * an existing different phone is never overwritten
-    (existing_phone_differs); the same phone is already_set.
+    (existing_phone_differs); the same phone is already_set. The only
+    exception is a unit explicitly named in --overwrite-units (owner
+    authorized that specific replacement), flagged would_write_overwrite.
   * two contacts resolving to the same unit with different phones are
     both skipped (ambiguous_unit).
 
@@ -131,7 +133,8 @@ def match_contact(contact, residents):
     return None, "no_match"
 
 
-def plan(contacts, residents, existing_phones, present=None):
+def plan(contacts, residents, existing_phones, present=None,
+         overwrite_units=frozenset()):
     """Return list of (label, status, unit, phone). Label never has PII."""
     rows, by_unit = [], {}
     for i, contact in enumerate(contacts, 1):
@@ -160,6 +163,8 @@ def plan(contacts, residents, existing_phones, present=None):
                 rows.append((unit, "no_ficha", unit, None))
             elif existing_phones.get(unit) == phone:
                 rows.append((unit, "already_set", unit, None))
+            elif existing_phones.get(unit) and unit in overwrite_units:
+                rows.append((unit, "would_write_overwrite", unit, phone))
             elif existing_phones.get(unit):
                 rows.append((unit, "existing_phone_differs", unit, None))
             else:
@@ -173,7 +178,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--yes", action="store_true")
+    ap.add_argument("--overwrite-units", default="",
+                    help="comma-separated units whose existing different "
+                         "phone may be replaced (explicit owner approval)")
     args = ap.parse_args()
+    overwrite = frozenset(u.strip() for u in args.overwrite_units.split(",")
+                          if u.strip())
+    if not overwrite <= set(UNITS):
+        print("invalid --overwrite-units")
+        return 2
     if args.apply and not args.yes:
         print("refusing --apply without --yes")
         return 2
@@ -197,7 +210,7 @@ def main():
         residents[unit] = [data.get("responsible") or "",
                            data.get("owner") or ""]
         existing[unit] = normalize_phone(data.get("phone") or "") or None
-    rows = plan(contacts, residents, existing, present)
+    rows = plan(contacts, residents, existing, present, overwrite)
     counts = {}
     for label, status, unit, phone in rows:
         final = status
