@@ -1,0 +1,45 @@
+name: Backfill historico extrato Cora (2023-04 a 2025-11 + 2026-12)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run (so contagens) ou apply (grava uniao, sem apagar)'
+        required: true
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+permissions:
+  contents: read
+concurrency:
+  group: statement-backfill-historical
+  cancel-in-progress: false
+jobs:
+  backfill:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      CORA_ENV: production
+      CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
+      CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
+      CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
+      CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
+      BACKFILL_MODE: ${{ inputs.mode }}
+      BACKFILL_FROM: '2023-04'
+      BACKFILL_TO: '2025-11'
+      BACKFILL_EXTRA: '2026-12'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install 'google-cloud-firestore>=2.19,<3'
+      - run: |
+          set -eu
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$CORA_CERTIFICATE" > "$d/cert"
+          printf '%s\n' "$CORA_PRIVATE_KEY" > "$d/key"
+          export CORA_CERT_PATH="$d/cert" CORA_KEY_PATH="$d/key"
+          python statement_backfill.py
