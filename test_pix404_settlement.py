@@ -87,3 +87,27 @@ def test_adjust_admin_totals():
         rows, settlement, date(2027, 1, 10), counts, amounts)
     assert adjusted and counts["paid"] == 1 and counts["overdue"] == 0
     assert amounts["paid"] == 25000 and amounts["overdue"] == 0
+
+
+def test_statement_mirror_annotates_without_rewriting_original():
+    from hashlib import sha256
+    from statement_sync import build_statement
+    class Bank:
+        def statement(self, start, end, page=1):
+            return {"start": {"balance": 0}, "end": {"balance": 25000},
+                    "entries": [{"id": "entry-1", "type": "CREDIT",
+                                 "amount": 25000,
+                                 "createdAt": "2026-12-02T12:00:00Z",
+                                 "transaction": {"type": "PIX",
+                                                 "description": "PIX recebido"}}]}
+    key = sha256(b"entry-1").hexdigest()
+    settlements = {key: {"status": "paid", "unit": "404", "period": "2026-12",
+                         "amountCents": 25000, "paidDate": "2026-12-02",
+                         "receiptKey": key}}
+    payload = build_statement(Bank(), "2026-12-01", "2026-12-31",
+                              {}, {}, {}, settlements=settlements)
+    row = payload["statementEntries"][0]
+    assert row["candidateUnits"] == ["404"]
+    assert row["settledPeriod"] == "2026-12" and row["matchStatus"] == "matched"
+    assert row["entryId"] == "entry-1" and row["amountCents"] == 25000
+    assert row["description"] == "PIX recebido" and row["date"] == "2026-12-02"
