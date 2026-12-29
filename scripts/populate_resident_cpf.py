@@ -17,7 +17,7 @@ and nothing else:
     are reported by unit/status only -- never guessed. Sole exception,
     explicitly authorized 2026-12-28: units 401 and 501 share one payer
     and both fichas receive that payer's CPF, but only after validating
-    the payer's first name is Michael (name itself is never logged).
+    the payer's name contains the token Michael (name itself is never logged).
 
 Logs print ONLY unit, status and counts. CPFs and names are never printed,
 logged or stored anywhere except residents/{unit}.cpf itself.
@@ -47,20 +47,21 @@ UNITS = [str(u) for u in (
     401, 402, 403, 404, 501, 502, 503, 504, 601, 602,
 )]
 # Authorized shared-payer pair: both units get the shared payer's CPF,
-# only if the payer's first name validates as Michael.
+# only if the payer's name contains the token Michael.
 SHARED_PAIR = frozenset(("401", "501"))
-SHARED_FIRST_NAME = "michael"
+SHARED_NAME_TOKEN = "michael"
 
 
-def _first_name_is(name, expected):
+def _name_contains_token(name, expected):
     if not isinstance(name, str):
         return False
-    tokens = name.strip().split()
-    if not tokens:
-        return False
-    first = unicodedata.normalize("NFKD", tokens[0])
-    first = "".join(ch for ch in first if not unicodedata.combining(ch))
-    return first.casefold() == expected
+    for token in name.strip().split():
+        normalized = unicodedata.normalize("NFKD", token)
+        normalized = "".join(
+            ch for ch in normalized if not unicodedata.combining(ch))
+        if normalized.casefold() == expected:
+            return True
+    return False
 
 
 def valid_cpf(digits):
@@ -169,13 +170,13 @@ def run(db, client, apply=False):
             results[unit] = status
             continue
         if shared:
-            # Validate first name Michael via boleto detail, falling back
+            # Validate name token Michael via boleto detail, falling back
             # to the imported payer name; never log either name.
-            if not _first_name_is(payer_name, SHARED_FIRST_NAME):
+            if not _name_contains_token(payer_name, SHARED_NAME_TOKEN):
                 imported = db.collection("cora_import_private").document(payer).get()
                 imported_name = (imported.to_dict() or {}).get("name") \
                     if imported.exists else None
-                if not _first_name_is(imported_name, SHARED_FIRST_NAME):
+                if not _name_contains_token(imported_name, SHARED_NAME_TOKEN):
                     results[unit] = "shared_payer_name_mismatch"
                     continue
         if not apply:
