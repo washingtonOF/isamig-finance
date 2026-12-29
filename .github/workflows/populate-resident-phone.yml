@@ -1,0 +1,37 @@
+name: Cadastro - Telefones do WhatsApp nas fichas
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run ou apply'
+        required: true
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+permissions:
+  contents: read
+concurrency:
+  group: populate-resident-phone
+  cancel-in-progress: false
+jobs:
+  populate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install 'google-cloud-firestore>=2.19,<3'
+      - name: Preencher telefones das fichas
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          WHATSAPP_CONTACTS_JSON: ${{ secrets.WHATSAPP_CONTACTS_JSON }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -eu
+          if [ "$MODE" = "apply" ]; then
+            python scripts/populate_resident_phone.py --apply --yes
+          else
+            python scripts/populate_resident_phone.py
+          fi
