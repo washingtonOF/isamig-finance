@@ -8,6 +8,11 @@ on:
         type: choice
         options: [dry-run, apply]
         default: dry-run
+      overwrite_units:
+        description: 'unidades para sobrescrever'
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -28,10 +33,13 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           WHATSAPP_CONTACTS_JSON: ${{ secrets.WHATSAPP_CONTACTS_JSON }}
           MODE: ${{ inputs.mode }}
+          OVERWRITE_UNITS: ${{ inputs.overwrite_units }}
         run: |
           set -eu
+          EXTRA=""
+          if [ -n "$OVERWRITE_UNITS" ]; then EXTRA="--overwrite-units $OVERWRITE_UNITS"; fi
           if [ "$MODE" = "apply" ]; then
-            python scripts/populate_resident_phone.py --apply --yes
+            python scripts/populate_resident_phone.py --apply --yes $EXTRA
           else
-            python scripts/populate_resident_phone.py
+            python scripts/populate_resident_phone.py $EXTRA
           fi
