@@ -65,13 +65,13 @@ class FakeDB:
 class FakeClient:
     def invoice_details(self, invoice_id):
         cpf = OTHER_CPF if invoice_id == "inv-other" else TEST_CPF
-        name = "Fixture" if invoice_id == "inv-other" else "Michael Fixture"
+        name = "Fixture" if invoice_id == "inv-other" else "Fixture Michael Example"
         return {"id": invoice_id,
                 "customer": {"name": name,
                              "document": {"identity": cpf}}}
 
 
-def make_db(shared_name="Michael Fixture"):
+def make_db(shared_name="Fixture Michael Example"):
     payer = document_key(TEST_CPF)
     other = document_key(OTHER_CPF)
     return FakeDB({
@@ -91,7 +91,7 @@ def make_db(shared_name="Michael Fixture"):
 class MichaelClient:
     def invoice_details(self, invoice_id):
         return {"id": invoice_id,
-                "customer": {"name": "Michael Fixture",
+                "customer": {"name": "Fixture Michael Example",
                              "document": {"identity": TEST_CPF}}}
 
 
