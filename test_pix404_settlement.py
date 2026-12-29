@@ -154,3 +154,21 @@ def test_name_reversal_debit_blocks():
                             resident_names=RESIDENT)
     assert plan["matches"] == []
     assert plan["review"][0]["reason"] == "possible_reversal"
+
+def test_expected_name_matches_order_and_omission():
+    # Fixture name is the owner-provided expected payer name for 404.
+    for name in ["Maria Fatima Holanda Rebonato",
+                 "REBONATO MARIA FATIMA HOLANDA",
+                 "Maria Holanda Rebonato",
+                 "M Fatima Holanda Rebonato",
+                 "Maria F Holanda Rebonato"]:
+        plan = plan_settlements([pix_name(name)], [inv()], LINKS, {},
+                                resident_names=["Outra Pessoa Qualquer"])
+        assert len(plan["matches"]) == 1, name
+
+def test_expected_name_partial_or_extra_never():
+    for name in ["Maria Fatima", "Maria Rebonato", "Fatima Holanda",
+                 "Maria Fatima Holanda Silva", "Maria Fatima Rebonato Jr"]:
+        plan = plan_settlements([pix_name(name)], [inv()], LINKS, {},
+                                resident_names=["Outra Pessoa Qualquer"])
+        assert plan["matches"] == [], name
