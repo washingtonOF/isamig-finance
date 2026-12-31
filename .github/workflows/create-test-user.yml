@@ -6,13 +6,13 @@ permissions:
 jobs:
   provision:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - run: pip install 'firebase-admin>=6,<8'
+      - run: pip install 'firebase-admin>=6,<8' --only-binary=:all:
       - env:
           FIREBASE_TEST_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_TEST_SERVICE_ACCOUNT }}
           FIREBASE_TEST_PROJECT_ID: ${{ vars.FIREBASE_TEST_PROJECT_ID }}
