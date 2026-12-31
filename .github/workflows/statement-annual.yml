@@ -1,34 +1,30 @@
-name: Extrato anual Cora (sondagem/exportacao)
+name: Extrato anual Cora (sondagem)
 on:
   workflow_dispatch:
-    inputs:
-      mode: {description: 'probe ou export', required: true, type: choice, options: [probe, export], default: probe}
-      year_from: {description: 'ano inicial export', required: false, type: string, default: '2024'}
-      year_to: {description: 'ano final export', required: false, type: string, default: '2026'}
-permissions: {contents: read}
+permissions:
+  contents: read
 jobs:
   run:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      CORA_ENV: production
-      CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
-      CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
-      CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
-      STATEMENT_MODE: ${{ inputs.mode }}
-      YEAR_FROM: ${{ inputs.year_from }}
-      YEAR_TO: ${{ inputs.year_to }}
     steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - run: pip install 'google-cloud-firestore>=2.19,<3'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: pip install --only-binary=:all: 'google-cloud-firestore>=2.19,<3'
       - run: |
           set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$CORA_CERTIFICATE" > "$d/cert"; printf '%s\n' "$CORA_PRIVATE_KEY" > "$d/key"
           export CORA_CERT_PATH="$d/cert" CORA_KEY_PATH="$d/key"
+          unset CORA_CERTIFICATE CORA_PRIVATE_KEY
           python statement_annual.py
-      - if: inputs.mode == 'export'
-        uses: actions/upload-artifact@v4
-        with: {name: extratos-cora-anuais, path: extratos/*.csv, retention-days: 7}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          CORA_ENV: production
+          CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
+          CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
+          CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
+          STATEMENT_MODE: probe
+          YEAR_FROM: '2024'
+          YEAR_TO: '2026'
