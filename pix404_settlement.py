@@ -26,9 +26,15 @@ REVERSAL_WORDS = ("md06", "estorno", "devolucao", "refund", "reversal")
 
 
 def _norm(text):
-    return " ".join(
-        "".join(c for c in unicodedata.normalize("NFD", str(text).casefold())
-                if not unicodedata.combining(c)).split())
+    # Bank Pix names abbreviate middle names and punctuate initials
+    # ("Maria F. Holanda Rebonato", "Fatima F. Holanda Rebonato").
+    # Treat punctuation as a separator so an initial stays an initial
+    # instead of becoming an unknown token that blocks the match.
+    cleaned = "".join(
+        c if c.isalnum() else " "
+        for c in unicodedata.normalize("NFD", str(text).casefold())
+        if not unicodedata.combining(c))
+    return " ".join(cleaned.split())
 
 
 def _day(value):
@@ -110,16 +116,36 @@ DIAG_TOKEN_HASHES = {
 
 def description_name_matches(description):
     """Unambiguous name-in-description match: the Pix description must
-    carry fatima + rebonato + at least one more expected token. Extra
+    carry fatima + rebonato + at least one more expected token, or the
+    exact abbreviated sequence Maria/Fatima F Holanda Rebonato. Extra
     words are expected in bank descriptions, so containment (not subset)
     is used, but three specific tokens together cannot be a coincidence.
     """
+    tokens = _norm(description).split()
     hashes = {hashlib.sha256(t.encode()).hexdigest()
-              for t in _norm(description).split() if len(t) > 1}
+              for t in tokens if len(t) > 1}
     present = hashes & EXPECTED_NAME_TOKEN_HASHES
-    return (DIAG_TOKEN_HASHES["fatima"] in present
+    if (DIAG_TOKEN_HASHES["fatima"] in present
             and DIAG_TOKEN_HASHES["rebonato"] in present
-            and len(present) >= 3)
+            and len(present) >= 3):
+        return True
+    # Abbreviated Pix form in the description, e.g. "Maria F Holanda
+    # Rebonato" (owner-confirmed 2026-12-31): require the exact
+    # contiguous sequence, hashed token by token, so a partial name
+    # or scattered words never match.
+    token_hashes = [hashlib.sha256(t.encode()).hexdigest() for t in tokens]
+    maria = next(iter(EXPECTED_NAME_TOKEN_HASHES - set(
+        DIAG_TOKEN_HASHES.values())))
+    initial_f = hashlib.sha256(b"f").hexdigest()
+    sequences = (
+        [maria, initial_f, DIAG_TOKEN_HASHES["holanda"],
+         DIAG_TOKEN_HASHES["rebonato"]],
+        [DIAG_TOKEN_HASHES["fatima"], initial_f,
+         DIAG_TOKEN_HASHES["holanda"], DIAG_TOKEN_HASHES["rebonato"]],
+    )
+    return any(token_hashes[i:i + 4] == list(seq)
+               for seq in sequences
+               for i in range(len(token_hashes) - 3))
 
 
 def plan_settlements(entries, invoices, links, existing, *, today=None,
