@@ -124,6 +124,13 @@ def sync(db, auth, confirmed_from, month, unit="102"):
         payload["paymentEnabled"]=any("pixCode" in bill for bill in payload["invoices"])
         payload["updatedAt"]=firestore.SERVER_TIMESTAMP
         transaction.set(db.collection("finance_units").document(unit).collection("months").document(month),payload)
+        # Backfill an explicit scope in the same transaction so the rules
+        # never need permissive defaults for a projected unit. Identity was
+        # verified above; a restricted scope already raised before this.
+        scope_doc={"enabled":True,"authorizedUid":uid,
+                   "confirmedFrom":min(scope.get("confirmedFrom") or confirmed_from,confirmed_from),
+                   "updatedAt":firestore.SERVER_TIMESTAMP}
+        transaction.set(db.collection("resident_projection_scopes").document(unit),scope_doc,merge=True)
     write(db.transaction())
 
 def sync_authorized_residents(db, auth, month):
