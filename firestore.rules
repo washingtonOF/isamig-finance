@@ -264,8 +264,8 @@ service cloud.firestore {
      && d.keys().hasAll(['uid','email','termsVersion','privacyVersion','decision','decidedAt'])
      && d.uid == uid && uid == request.auth.uid
      && d.email == request.auth.token.email
-     && d.termsVersion is string && d.termsVersion.matches('^[0-9]+\.[0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-     && d.privacyVersion is string && d.privacyVersion.matches('^[0-9]+\.[0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+     && d.termsVersion is string && d.termsVersion.matches('^[0-9]+[.][0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+     && d.privacyVersion is string && d.privacyVersion.matches('^[0-9]+[.][0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
      && d.decision in ['accepted','declined']
      && d.decidedAt == request.time;
   }
