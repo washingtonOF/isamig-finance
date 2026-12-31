@@ -141,19 +141,17 @@ service cloud.firestore {
    allow get: if master() || approved();
    allow list, write: if false;
   }
-  // Scope docs are written only by the trusted projection sync. A scope
-  // that exists must explicitly enable this exact UID: missing fields deny
-  // (no permissive defaults). A unit with no scope doc yet still relies on
-  // own(u) plus the projection doc's authorizedUid binding above, so
-  // residents are not locked out before the sync backfills explicit scopes;
-  // requiring the doc can only follow a counts-only inventory proving every
-  // projected unit has one.
+  // Scope docs are written only by the trusted projection sync, which
+  // backfills an explicit scope in the same transaction as the projection.
+  // Fail-closed: a missing scope doc denies resident finance reads. Publish
+  // ONLY after the counts-only scope inventory reports FAIL_CLOSED_READY
+  // (zero projected units without a matching explicit scope); Master and
+  // administrative reads do not depend on this function.
   function residentFinanceScope(u) {
    let path = /databases/$(database)/documents/resident_projection_scopes/$(u);
-   return !exists(path) || (
+   return exists(path) &&
      get(path).data.get('enabled', false) == true &&
-     get(path).data.get('authorizedUid', '') == request.auth.uid
-   );
+     get(path).data.get('authorizedUid', '') == request.auth.uid;
   }
   match /resident_projection_scopes/{u} {
    allow get, list: if master();

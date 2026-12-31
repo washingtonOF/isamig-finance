@@ -9,6 +9,7 @@ await env.withSecurityRulesDisabled(async c=>{
  await setDoc(doc(db,'users',uid),{email:uid+'@example.test',name:uid,unit,role,status});
  await setDoc(doc(db,'residents',unit),{owner:uid});
  await setDoc(doc(db,'finance_units',unit,'months','2026-11'),{paymentSchema:1,authorizedUid:uid});
+ await setDoc(doc(db,'resident_projection_scopes',unit),{enabled:true,authorizedUid:uid});
  await setDoc(doc(db,'unit_notices',unit,'messages','n1'),{subject:'Teste'});
  }
  await setDoc(doc(db,'finance_admin','2026-11'),{statementSchema:2});
@@ -50,10 +51,14 @@ const tests=[
  await setScope({authorizedUid:'a'});
  await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
 }],
-['missing scope still bound by projection authorizedUid',async()=>{
+['missing scope denies resident finance (fail-closed), Master/admin unaffected',async()=>{
  await env.withSecurityRulesDisabled(c=>deleteDoc(doc(c.firestore(),'resident_projection_scopes','102')));
- await assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')));
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
  await assertFails(getDoc(doc(ctx('b'),'finance_units','102','months','2026-11')));
+ await assertSucceeds(getDoc(doc(masterCtx,'finance_units','102','months','2026-11')));
+ await assertSucceeds(getDoc(doc(adm,'finance_units','102','months','2026-11')));
+ await setScope({enabled:true,authorizedUid:'a'});
+ await assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')));
 }],
 ['scope readable only by Master and never client-writable',async()=>{
  await setScope({enabled:true,authorizedUid:'a'});

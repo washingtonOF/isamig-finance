@@ -40,6 +40,8 @@ const fs=require('node:fs');
  });
  await assertFails(getDoc(doc(resident,'finance_units','302','months','2026-11')));
  await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'finance_units','302','months','2026-11'),{paymentSchema:1,authorizedUid:'resident',invoices:[]});});
+ await assertFails(getDoc(doc(resident,'finance_units','302','months','2026-11'))); // fail-closed: no explicit scope yet
+ await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'resident_projection_scopes','302'),{enabled:true,authorizedUid:'resident'});});
  await assertSucceeds(getDoc(doc(resident,'finance_units','302','months','2026-11')));
  await assertFails(getDoc(doc(resident,'finance_units','303','months','2026-11')));
  await assertFails(setDoc(doc(resident,'finance_units','302','months','2026-11'),{test:false}));
