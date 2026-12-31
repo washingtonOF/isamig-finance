@@ -1,4 +1,5 @@
 """Pilot projection writer; requires explicit scope authorization before execution."""
+import re
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from google.cloud import firestore
@@ -8,6 +9,28 @@ from cora_client import CoraClient
 from resident_payment_validation import valid_pix
 from finance_classification import classify_invoice
 import time
+
+def description_allows_bill(description, unit, direct_settlement=None,
+                            invoice_id=None):
+    """Whether a verified bill survives the description unit check.
+
+    Normally the Cora service description must name exactly this unit.
+    The one exception is unit 404 with a validated internal direct-Pix
+    settlement for this very invoice: the settlement document (schema,
+    unit, period, amount and receipt already checked by the caller, and
+    amount/open-status re-checked against the live row before the bill
+    is marked paid) identifies the boleto even when the description
+    names no unit at all. A description naming a different unit still
+    drops the bill -- that is a conflict, not missing information.
+    """
+    units_named = set(re.findall(
+        r"\b(?:unidade|apartamento|ap)\s*[:#-]?\s*(\d{3})\b",
+        description or "", re.I))
+    if units_named == {unit}:
+        return True
+    return (not units_named and unit == "404"
+            and bool(direct_settlement)
+            and direct_settlement.get("invoiceId") == invoice_id)
 
 def sync(db, auth, confirmed_from, month, unit="102"):
     if unit not in RESIDENT_UNITS: raise ValueError("Invalid resident unit")
@@ -89,9 +112,9 @@ def sync(db, auth, confirmed_from, month, unit="102"):
         for row, bill in zip(selected,payload["invoices"]):
             if row["id"] not in details: raise ValueError("Missing detail")
             description, pix_valid, status, paid_at, checked_at, pix, slip_url = details[row["id"]]
-            import re
-            units_named=set(re.findall(r"\b(?:unidade|apartamento|ap)\s*[:#-]?\s*(\d{3})\b",description,re.I))
-            if units_named!={unit}: continue
+            if not description_allows_bill(description, unit,
+                                           direct_settlement, row["id"]):
+                continue
             verified_bills.append(bill)
             bill["description"]=description
             if not isinstance(status,str): raise ValueError("Missing live status")

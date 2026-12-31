@@ -10,6 +10,95 @@ from document_hash import document_key
 from finance_pagination import collect_pages
 from finance_classification import classify_invoice, summarize_invoices
 
+# Marker stored on finance_admin/{period} (never finance_public): the
+# receiptKey of the unit-404 direct-Pix settlement already reflected in
+# that period's invoiceCounts/invoiceAmountsCents. The scheduled run only
+# refreshes the most recent months, so a settlement written for an older
+# month (e.g. Jun-Sep) would otherwise never reach the admin totals.
+# Scanning the last 12 months for a marker mismatch makes the totals
+# catch up exactly once per settlement: counts/amounts are always
+# recomputed from fresh Cora rows before adjust_admin_totals runs, so
+# reprocessing can never double-count, and once the marker equals the
+# receiptKey the month drops out of the retroactive scan again.
+DIRECT_PIX_TOTALS_MARKER = "directPix404TotalsReceiptKey"
+DIRECT_PIX_RETRO_MONTHS = 12
+
+
+def _valid_receipt_key(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(ch in "0123456789abcdef" for ch in value))
+
+
+def direct_pix_totals_needs_refresh(settlement, aggregate):
+    """True when a paid 404 settlement is not yet in the period totals."""
+    if not settlement or settlement.get("status") != "paid":
+        return False
+    receipt = settlement.get("receiptKey")
+    if not _valid_receipt_key(receipt):
+        return False
+    return (aggregate or {}).get(DIRECT_PIX_TOTALS_MARKER) != receipt
+
+
+def direct_pix_totals_marker(rows, settlement, today, adjusted):
+    """Marker value to store with the recomputed totals, or None.
+
+    Written in the same batch as the totals when the settlement was
+    adjusted into them, and also when Cora already shows the settled
+    boleto as paid (totals already reflect it; without the marker the
+    month would be reprocessed on every run). A settlement whose boleto
+    is missing, cancelled or amount-mismatched gets no marker, so the
+    retroactive scan keeps retrying it instead of silently giving up.
+    """
+    if not settlement or settlement.get("status") != "paid":
+        return None
+    receipt = settlement.get("receiptKey")
+    if not _valid_receipt_key(receipt):
+        return None
+    if adjusted:
+        return receipt
+    for row in rows:
+        if row.get("id") != settlement.get("invoiceId"):
+            continue
+        if (row.get("total_amount") == settlement.get("amountCents")
+                and classify_invoice(row.get("status"),
+                                     row.get("due_date"), today) == "paid"):
+            return receipt
+        return None
+    return None
+
+
+def scan_month_limit(recent_months, selected_month):
+    """Months to walk back from the selected/current month.
+
+    None means the unbounded historical walk (recent_months == 0).
+    A bounded recent window still scans 12 months so retroactive
+    direct-Pix settlements can trigger their totals refresh.
+    """
+    if selected_month:
+        return 1
+    if recent_months:
+        return max(recent_months, DIRECT_PIX_RETRO_MONTHS)
+    return None
+
+
+def should_refresh_month(processed_months, recent_months, selected_month,
+                         progress_exists, aggregate_exists, aggregate,
+                         settlement):
+    """Decide whether one scanned month is reprocessed from Cora."""
+    if processed_months < (recent_months or 1):
+        return True
+    if (processed_months < DIRECT_PIX_RETRO_MONTHS
+            and direct_pix_totals_needs_refresh(settlement, aggregate)):
+        return True
+    if selected_month or recent_months:
+        # Beyond the recent window a bounded run only reprocesses for
+        # the direct-Pix marker above; missing progress/aggregates of
+        # older months stay with the unbounded historical walk.
+        return False
+    return (not progress_exists or not aggregate_exists
+            or not (aggregate or {}).get("monetaryDataAvailable"))
+
+
 def summarize_amounts(rows, today):
     def cents(value):
         return type(value) is int and 0 <= value <= 9007199254740991
@@ -60,10 +149,13 @@ def main():
         selected = today
     year,month=selected.year,selected.month
     recent_months = int(os.environ.get("CORA_RECENT_MONTHS", "0"))
+    if recent_months < 0:
+        raise ValueError("Invalid recent months")
     if selected_month:
         recent_months = 1
     if not recent_months and os.environ.get("CORA_CURRENT_ONLY") == "1":
         recent_months = 1
+    scan_limit = scan_month_limit(recent_months, bool(selected_month))
     processed_months = 0
     while year>=2019:
         start=date(year,month,1)
@@ -72,8 +164,17 @@ def main():
         checkpoint=db.collection("cora_history_progress").document(period)
         progress=checkpoint.get()
         aggregate=db.collection("finance_admin").document(period).get()
-        refresh = processed_months < (recent_months or 1)
-        if refresh or not progress.exists or not aggregate.exists or not (aggregate.to_dict() or {}).get("monetaryDataAvailable"):
+        aggregate_data = aggregate.to_dict() or {}
+        # The settlement document is read up front inside the retroactive
+        # window so a marker mismatch can pull an older month into this
+        # run; beyond it, it is only read if the month refreshes anyway.
+        settlement_loaded = processed_months < DIRECT_PIX_RETRO_MONTHS
+        settlement = (db.collection("finance_admin").document(
+            "direct_pix_404_" + period).get().to_dict()
+            if settlement_loaded else None)
+        if should_refresh_month(processed_months, recent_months,
+                                bool(selected_month), progress.exists,
+                                aggregate.exists, aggregate_data, settlement):
             rows=collect_pages(lambda *args,**kwargs:retry(client.invoices,*args,**kwargs),start.isoformat(),end.isoformat(),"items",20)
             counts = summarize_invoices(rows, today)
             if counts["unclassified"]:
@@ -84,11 +185,17 @@ def main():
             # Internal direct-Pix settlement (unit 404) is reflected in the
             # admin totals when the settled boleto is in this period's rows;
             # the Cora invoice itself stays open (read-only integration).
+            # counts/amounts were just recomputed from the fresh Cora rows
+            # above, so adjusting here can never double-count a settlement
+            # that a previous run already reflected.
             from pix404_settlement import adjust_admin_totals
-            settlement = db.collection("finance_admin").document(
-                "direct_pix_404_" + period).get().to_dict()
-            counts, amounts, _adjusted = adjust_admin_totals(
+            if not settlement_loaded:
+                settlement = db.collection("finance_admin").document(
+                    "direct_pix_404_" + period).get().to_dict()
+            counts, amounts, adjusted = adjust_admin_totals(
                 rows, settlement, today, counts, amounts)
+            totals_marker = direct_pix_totals_marker(
+                rows, settlement, today, adjusted)
 
             invoices = {}
             candidates = {}
@@ -166,6 +273,11 @@ def main():
                 **summary, "updatedAt": firestore.SERVER_TIMESTAMP,
                 "monetaryDataAvailable": True, "invoiceAmountsCents": amounts,
                 "monetarySchemaVerified": True,
+                # Same batch as the totals it describes; None clears a
+                # stale marker when the recomputed totals no longer
+                # reflect a settlement. Admin-only document: the marker
+                # is a receipt hash and never goes to finance_public.
+                DIRECT_PIX_TOTALS_MARKER: totals_marker,
             }, merge=True)
             batch.set(checkpoint, {
                 "count": len(rows), "completedAt": firestore.SERVER_TIMESTAMP,
@@ -174,9 +286,9 @@ def main():
             batch.commit()
             created = len(candidates)
             available = sum(bool(payload["boletoUrl"]) for payload in invoices.values())
-            print(period,"boletos",len(rows),"novos pagadores",created,"links oficiais",available,flush=True)
+            print(period,"boletos",len(rows),"novos pagadores",created,"links oficiais",available,"pix404_totals_adjusted",int(adjusted),flush=True)
         processed_months += 1
-        if recent_months and processed_months >= recent_months:
+        if scan_limit is not None and processed_months >= scan_limit:
             break
         month-=1
         if month==0: year-=1;month=12
