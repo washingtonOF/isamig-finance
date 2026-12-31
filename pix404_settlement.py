@@ -393,6 +393,30 @@ def load_inputs(db, today, months=12):
     return entries, invoices, links, existing, resident_names, other_names
 
 
+def open_internal_boletos(invoices, existing):
+    """Open R$ 250 boletos inside the portal, plus settled periods.
+
+    Cora keeps internally settled boletos open (read-only integration),
+    so counting raw Cora-open invoices overstates what is still owed:
+    invoices already settled by a paid direct_pix_404 document are
+    excluded. Returns (Counter period -> open count, sorted settled
+    periods). Periods/dates/counts only -- never names or documents.
+    """
+    settled_invoice_ids = set()
+    settled_periods = []
+    for period, doc in (existing or {}).items():
+        if doc and doc.get("status") == "paid":
+            settled_periods.append(period)
+            if isinstance(doc.get("invoiceId"), str):
+                settled_invoice_ids.add(doc["invoiceId"])
+    open_months = Counter(
+        str(inv.get("due_date"))[:7] for inv in invoices
+        if inv.get("total_amount") == AMOUNT_CENTS
+        and str(inv.get("status", "")).upper() in OPEN_STATUSES
+        and inv.get("id") not in settled_invoice_ids)
+    return open_months, sorted(settled_periods)
+
+
 def run(db, *, apply=False, today=None, months=12):
     from google.cloud import firestore
     today = today or date.today()
@@ -435,10 +459,13 @@ def run(db, *, apply=False, today=None, months=12):
                           f"{k}={'sim' if v else 'nao'}"
                           for k, v in row["descTokens"].items()),
                       "matchStatus", row["matchStatus"])
-        open_months = Counter(
-            str(inv.get("due_date"))[:7] for inv in invoices
-            if inv.get("total_amount") == AMOUNT_CENTS
-            and str(inv.get("status", "")).upper() in OPEN_STATUSES)
+        # Internal open count: settled boletos stay open at Cora, so
+        # exclude them here and list the settled periods instead.
+        open_months, settled_periods = open_internal_boletos(
+            invoices, existing)
+        for period in settled_periods:
+            print("pix404 settled_period", period)
+        print("pix404 settled_periods_total", len(settled_periods))
         for period in sorted(open_months):
             print("pix404 open_boleto_250", period, open_months[period])
         print("pix404 open_boletos_250_total", sum(open_months.values()))
