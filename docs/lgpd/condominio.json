@@ -1,0 +1,10 @@
+{
+  "razaoSocial": "Condomínio Vinas Del Mar",
+  "cnpj": "02.015.417/0001-53",
+  "endereco": "Avenida Dioguinho, 6100",
+  "responsavel": "Washington Santos de Souza",
+  "email": "washington.s.souza@gmail.com",
+  "telefone": "(85) 98581-8985",
+  "fonte": "Banco Cora: cabecalho do extrato da conta do condominio (e-mail de 16/12/2026) e script condo_identity.py para conferencia via API",
+  "atualizadoEm": "2026-12-31"
+}
