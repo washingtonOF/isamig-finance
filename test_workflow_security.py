@@ -74,3 +74,22 @@ def test_finance_writers_share_one_queue():
 def test_every_job_has_timeout():
     for name, text in _workflows().items():
         assert "timeout-minutes:" in text, name
+
+
+def test_balance_gate_marks_only_the_captured_request():
+    # The gate captures request_stamp so a click during the sync is not
+    # clobbered; the workflow must pass it to --mark-done, otherwise the
+    # script falls back to the legacy unconditional mark.
+    text = _workflows()["cora-balance.yml"]
+    assert "--mark-done" in text
+    assert "--request-stamp" in text
+    assert "steps.gate.outputs.request_stamp" in text
+
+
+def test_no_expression_interpolation_inside_run():
+    # Interpolating ${{ }} into a shell command is the classic Actions
+    # injection path; values belong in env: instead.
+    for name, text in _workflows().items():
+        for line in text.splitlines():
+            if "run:" in line:
+                assert "${{" not in line, (name, line.strip())

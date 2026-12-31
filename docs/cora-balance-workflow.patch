@@ -1,0 +1,20 @@
+--- .github/workflows/cora-balance.yml (main)
++++ .github/workflows/cora-balance.yml (corrigido)
+@@ -28,7 +28,8 @@
+         id: gate
+         env:
+           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+-        run: python balance_request_gate.py --event ${{ github.event_name }}
++          GITHUB_EVENT_NAME: ${{ github.event_name }}
++        run: python balance_request_gate.py
+       - name: Consultar saldo e extrato somente leitura
+         if: steps.gate.outputs.should_run == 'true'
+         env:
+@@ -54,5 +55,6 @@
+         if: steps.gate.outputs.should_run == 'true'
+         env:
+           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+-        run: python balance_request_gate.py --mark-done
++          REQUEST_STAMP: ${{ steps.gate.outputs.request_stamp }}
++        run: python balance_request_gate.py --mark-done --request-stamp "$REQUEST_STAMP"
+ # Retry historical import with corrected pagination adapter.
