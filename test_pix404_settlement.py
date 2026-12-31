@@ -195,3 +195,30 @@ def test_diagnose_entries_no_names():
     rows = diagnose_entries([row])
     assert len(rows) == 1 and rows[0]["tokens"]["fatima"] is True
     assert "Maria" not in str(rows) and "Rebonato" not in str(rows)
+
+
+def test_abbreviated_pix_name_payer_and_description():
+    # Owner-confirmed abbreviated Pix forms (2026-12-31): Nov payer
+    # "Maria F Holanda Rebonato", Dec "Fatima F Holanda Rebonato",
+    # with or without punctuation on the initial, in payerName or in
+    # the description. Partial/scattered forms still never match.
+    for name in ["Maria F Holanda Rebonato", "MARIA F. HOLANDA REBONATO",
+                 "Fatima F Holanda Rebonato", "FATIMA F. HOLANDA REBONATO"]:
+        plan = plan_settlements([pix_name(name)], [inv()], LINKS, {},
+                                resident_names=["Outra Pessoa Qualquer"])
+        assert len(plan["matches"]) == 1, name
+    for desc in ["Pix recebido de Maria F Holanda Rebonato",
+                 "Pix recebido de MARIA F. HOLANDA REBONATO",
+                 "Pix recebido de Fatima F Holanda Rebonato"]:
+        row = pix(); del row["counterPartyKey"]; row["description"] = desc
+        plan = plan_settlements([row], [inv()], LINKS, {},
+                                resident_names=["Outra Pessoa Qualquer"])
+        assert len(plan["matches"]) == 1, desc
+        assert plan["matches"][0]["matchMethod"] == "description_name"
+    for desc in ["Pix recebido de Maria F Holanda",
+                 "Pix recebido de Maria Holanda Rebonato Silva",
+                 "Maria pagou Holanda e Rebonato"]:
+        row = pix(); del row["counterPartyKey"]; row["description"] = desc
+        plan = plan_settlements([row], [inv()], LINKS, {},
+                                resident_names=["Outra Pessoa Qualquer"])
+        assert plan["matches"] == [], desc
