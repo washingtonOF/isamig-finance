@@ -13,7 +13,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Firestore SDK
-        run: python -m pip install 'google-cloud-firestore>=2.19,<3' --only-binary=:all:
+        run: python -m pip install 'google-cloud-firestore>=2.19,<3' --only-binary=":all:"
       - name: Consultar extratos e boletos sem publicar dados
         shell: bash
         env:
