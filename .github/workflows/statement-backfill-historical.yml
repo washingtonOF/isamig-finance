@@ -11,29 +11,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group:  vinas-finance-writers
+  group: vinas-finance-writers
   cancel-in-progress: false
 jobs:
   backfill:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      CORA_ENV: production
-      CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
-      CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
-      CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
-      CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
-      BACKFILL_MODE: ${{ inputs.mode }}
-      BACKFILL_FROM: '2023-04'
-      BACKFILL_TO: '2025-11'
-      BACKFILL_EXTRA: '2026-12'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: pip install 'google-cloud-firestore>=2.19,<3'
+      - run: pip install --only-binary=:all: 'google-cloud-firestore>=2.19,<3'
       - run: |
           set -eu
           umask 077
@@ -42,4 +31,16 @@ jobs:
           printf '%s\n' "$CORA_CERTIFICATE" > "$d/cert"
           printf '%s\n' "$CORA_PRIVATE_KEY" > "$d/key"
           export CORA_CERT_PATH="$d/cert" CORA_KEY_PATH="$d/key"
+          unset CORA_CERTIFICATE CORA_PRIVATE_KEY
           python statement_backfill.py
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          CORA_ENV: production
+          CORA_CLIENT_ID: ${{ secrets.CORA_CLIENT_ID }}
+          CORA_CERTIFICATE: ${{ secrets.CORA_CERTIFICATE }}
+          CORA_PRIVATE_KEY: ${{ secrets.CORA_PRIVATE_KEY }}
+          CPF_PEPPER: ${{ secrets.CPF_PEPPER }}
+          BACKFILL_MODE: ${{ inputs.mode }}
+          BACKFILL_FROM: '2023-04'
+          BACKFILL_TO: '2025-11'
+          BACKFILL_EXTRA: '2026-12'
