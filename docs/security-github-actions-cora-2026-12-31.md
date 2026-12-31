@@ -1,6 +1,6 @@
 # Auditoria GitHub Actions / Cora / backend — 2026-12-31
 
-Escopo: 24 workflows de `.github/workflows/`, cliente Cora
+Escopo: 25 workflows de `.github/workflows/`, cliente Cora
 (`cora_client.py`), gate de saldo, sync de extrato e dependências do
 `isamig-finance` (main `5844b71`). Sem operação bancária, sem dado real
 e sem segredo lido ou impresso. Perfil Master e decisões anteriores
@@ -102,7 +102,7 @@ Firestore alterada.
 
 ## Já estava correto (verificado, sem mudança)
 
-- Permissões `contents: read` nos outros 23 workflows; nenhum
+- Permissões `contents: read` nos outros 24 workflows; nenhum
   `pull_request_target`; PR de fork não recebe secrets.
 - Workflows com secret têm guarda `github.ref == 'refs/heads/main'`
   (dispatch em branch não roda código não revisado com secret de
