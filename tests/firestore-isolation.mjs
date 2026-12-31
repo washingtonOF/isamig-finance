@@ -12,6 +12,8 @@ await env.withSecurityRulesDisabled(async c=>{
  await setDoc(doc(db,'unit_notices',unit,'messages','n1'),{subject:'Teste'});
  }
  await setDoc(doc(db,'finance_admin','2026-11'),{statementSchema:2});
+ for(const col of ['cora_import_private','cora_invoice_private','registration_claims','registration_decisions','registration_review_private','unit_payer_links','resident_contact_preferences','unit_access_preferences','portal_audit']) await setDoc(doc(db,col,col==='unit_payer_links'||col==='resident_contact_preferences'||col==='unit_access_preferences'?'103':'x'),{private:true});
+ await setDoc(doc(db,'finance_public','2026-11'),{ok:true});
 });
 const ctx=(uid,verified=true)=>env.authenticatedContext(uid,{email:uid+'@example.test',email_verified:verified}).firestore();
 const a=ctx('a'),adm=ctx('adm'),rev=ctx('rev'),anon=env.unauthenticatedContext().firestore();
@@ -92,6 +94,20 @@ const tests=[
  await assertFails(publish(a,'resident','analysis',{text:'Simulado'},'a'));
  await assertFails(publish(adm,'invalid','pdf',{text:'Simulado'},'adm'));
 }],
-['audit read denied',()=>assertFails(getDoc(doc(a,'portal_audit','test')))]];
+['audit read denied',()=>assertFails(getDoc(doc(a,'portal_audit','test')))],
+['IDOR residents list denied',()=>assertFails(getDocs(collection(a,'residents')))],
+['IDOR other user denied',()=>assertFails(getDoc(doc(a,'users','b')))],
+['IDOR users list denied',()=>assertFails(getDocs(collection(a,'users')))],
+['IDOR cora import denied',()=>assertFails(getDoc(doc(a,'cora_import_private','x')))],
+['IDOR cora invoice denied',()=>assertFails(getDoc(doc(a,'cora_invoice_private','x')))],
+['IDOR payer link other denied',()=>assertFails(getDoc(doc(a,'unit_payer_links','103')))],
+['IDOR contact prefs other denied',()=>assertFails(getDoc(doc(a,'resident_contact_preferences','103')))],
+['IDOR registration claim other denied',()=>assertFails(getDoc(doc(a,'registration_claims','x')))],
+['IDOR registration decision denied',()=>assertFails(getDoc(doc(a,'registration_decisions','x')))],
+['IDOR notices list other denied',()=>assertFails(getDocs(collection(a,'unit_notices','103','messages')))],
+['anonymous finance_public denied',()=>assertFails(getDoc(doc(anon,'finance_public','2026-11')))],
+['unknown collection denied',()=>assertFails(getDoc(doc(a,'qualquer_colecao','x')))],
+['upload fake pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','fake'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','fake'),{pdf:'bm90IHBkZg=='});await assertFails(batch.commit());}],
+['upload oversized pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','big'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','big'),{pdf:'JVBERi0'+'A'.repeat(900001)});await assertFails(batch.commit());}]];
 for(const [name,run] of tests){await run();console.log('PASS',name);}
 }finally{await env.cleanup();}
