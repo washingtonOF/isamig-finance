@@ -6,11 +6,11 @@ permissions:
 jobs:
   validate:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Install SDK
-        run: python -m pip install 'google-cloud-firestore>=2.19,<3'
+        run: python -m pip install 'google-cloud-firestore>=2.19,<3' --only-binary=":all:"
       - name: Validate Firebase
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

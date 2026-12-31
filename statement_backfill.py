@@ -271,5 +271,8 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print("Backfill blocked:", type(exc).__name__, str(exc)[:200])
+        # Never log the exception message: the repo (and its logs) is
+        # public and messages can embed bank/Firestore payloads.
+        code = getattr(exc, "code", "")
+        print("Backfill blocked:", type(exc).__name__, code if isinstance(code, int) else "")
         raise SystemExit(1) from None

@@ -16,13 +16,13 @@ concurrency:
 jobs:
   history:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python -m pip install 'google-cloud-firestore>=2.19,<3'
+      - run: python -m pip install --only-binary=":all:" 'google-cloud-firestore>=2.19,<3'
       - name: Importar historico somente leitura
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -44,5 +44,4 @@ jobs:
           export CORA_KEY_PATH="$tempdir/key.pem"
           unset CORA_CERTIFICATE CORA_PRIVATE_KEY
           python cora_history.py
-
 # Retry historical import with corrected pagination adapter.
