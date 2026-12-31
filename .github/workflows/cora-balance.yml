@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python -m pip install --only-binary=:all: 'google-cloud-firestore>=2.19,<3'
+      - run: python -m pip install --only-binary=":all:" 'google-cloud-firestore>=2.19,<3'
       - name: Verificar pedido de atualização de saldo
         id: gate
         env:
