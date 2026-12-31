@@ -11,20 +11,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group:  vinas-finance-writers
+  group: vinas-finance-writers
   cancel-in-progress: false
 jobs:
   settle:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      PIX404_MODE: ${{ inputs.mode }}
-      PIX404_MONTHS: '12'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python -m pip install 'google-cloud-firestore>=2.19,<3'
+      - run: python -m pip install --only-binary=:all: 'google-cloud-firestore>=2.19,<3'
       - run: python pix404_settlement.py
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PIX404_MODE: ${{ inputs.mode }}
+          PIX404_MONTHS: '12'
