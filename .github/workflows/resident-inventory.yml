@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: pip install 'firebase-admin>=6,<8' --only-binary=:all:
+      - run: pip install 'firebase-admin>=6,<8' --only-binary=":all:"
       - name: Check unit eligibility
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
