@@ -7,6 +7,11 @@ from datetime import date
 import os
 import time
 
+# A bank page is small (50 statement rows); anything far larger is a
+# broken or hostile response and must not be buffered whole in memory.
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -32,13 +37,20 @@ class CoraClient:
         if token:
             headers["Authorization"] = "Bearer " + token
         with self.opener.open(Request(self.base + path, data=data, headers=headers), timeout=30) as response:
-            return json.load(response)
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise ValueError("Cora response too large")
+        return json.loads(body)
 
     def _access_token(self):
         if self._token is None or time.monotonic() >= self._expiry:
             result = self._json("/token", urlencode({"grant_type": "client_credentials", "client_id": self.client_id}).encode())
             self._token = result["access_token"]
-            self._expiry = time.monotonic() + max(0, int(result["expires_in"]) - 60)
+            try:
+                expires_in = int(float(result["expires_in"]))
+            except (TypeError, ValueError, OverflowError):
+                expires_in = 0
+            self._expiry = time.monotonic() + max(0, expires_in - 60)
         return self._token
 
     def _period(self, start, end, page):
