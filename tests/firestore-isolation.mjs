@@ -16,6 +16,7 @@ await env.withSecurityRulesDisabled(async c=>{
  await setDoc(doc(db,'finance_public','2026-11'),{ok:true});
 });
 const ctx=(uid,verified=true)=>env.authenticatedContext(uid,{email:uid+'@example.test',email_verified:verified}).firestore();
+const masterCtx=env.authenticatedContext('masteruid',{email:'washington.s.souza@gmail.com',email_verified:true,firebase:{sign_in_provider:'google.com'}}).firestore();
 const a=ctx('a'),adm=ctx('adm'),rev=ctx('rev'),anon=env.unauthenticatedContext().firestore();
 async function setScope(data) {
  return env.withSecurityRulesDisabled(c =>
@@ -108,6 +109,33 @@ const tests=[
 ['anonymous finance_public denied',()=>assertFails(getDoc(doc(anon,'finance_public','2026-11')))],
 ['unknown collection denied',()=>assertFails(getDoc(doc(a,'qualquer_colecao','x')))],
 ['upload fake pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','fake'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','fake'),{pdf:'bm90IHBkZg=='});await assertFails(batch.commit());}],
-['upload oversized pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','big'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','big'),{pdf:'JVBERi0'+'A'.repeat(900001)});await assertFails(batch.commit());}]];
+['upload oversized pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','big'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','big'),{pdf:'JVBERi0'+'A'.repeat(900001)});await assertFails(batch.commit());}],
+['terms acceptance own create read reconsider and immutable history',async()=>{
+ const decision=(uid,decisionValue,overrides={})=>({uid,email:uid+'@example.test',termsVersion:'1.0-2026-12-31',privacyVersion:'1.0-2026-12-31',decision:decisionValue,decidedAt:serverTimestamp(),...overrides});
+ const writeDecision=(db,uid,decisionValue,eventId,overrides={})=>{
+  const batch=writeBatch(db);
+  batch.set(doc(db,'terms_acceptances',uid),decision(uid,decisionValue,overrides));
+  batch.set(doc(db,'terms_acceptance_events',eventId),decision(uid,decisionValue,overrides));
+  return batch.commit();
+ };
+ await assertSucceeds(writeDecision(a,'a','declined','a-declined'));
+ await assertSucceeds(getDoc(doc(a,'terms_acceptances','a')));
+ await assertFails(getDoc(doc(ctx('b'),'terms_acceptances','a')));
+ await assertFails(getDocs(collection(a,'terms_acceptances')));
+ await assertFails(getDoc(doc(a,'terms_acceptance_events','a-declined')));
+ await assertSucceeds(writeDecision(a,'a','accepted','a-accepted'));
+ await assertFails(setDoc(doc(a,'terms_acceptance_events','a-declined'),decision('a','accepted')));
+ await assertFails(writeDecision(a,'a','accepted','a-forged-email',{email:'b@example.test'}));
+ await assertFails(writeDecision(a,'b','accepted','a-forged-uid'));
+ await assertFails(writeDecision(a,'a','maybe','a-invalid-decision'));
+ await assertFails(writeDecision(a,'a','accepted','a-invalid-version',{termsVersion:'latest'}));
+ await assertFails(writeDecision(a,'a','accepted','a-extra-field',{unit:'102'}));
+ await assertFails(writeDecision(ctx('a',false),'a','accepted','a-unverified'));
+ await assertFails(writeDecision(anon,'a','accepted','anon'));
+ await assertSucceeds(getDoc(doc(masterCtx,'terms_acceptances','a')));
+ await assertSucceeds(getDocs(collection(masterCtx,'terms_acceptances')));
+ await assertSucceeds(getDoc(doc(masterCtx,'terms_acceptance_events','a-accepted')));
+}]];
+
 for(const [name,run] of tests){await run();console.log('PASS',name);}
 }finally{await env.cleanup();}
