@@ -16,18 +16,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: populate-resident-phone
+  group: vinas-finance-writers
   cancel-in-progress: false
 jobs:
   populate:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python -m pip install 'google-cloud-firestore>=2.19,<3'
+      - run: python -m pip install --only-binary=:all: 'google-cloud-firestore>=2.19,<3'
       - name: Preencher telefones das fichas
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -36,10 +36,10 @@ jobs:
           OVERWRITE_UNITS: ${{ inputs.overwrite_units }}
         run: |
           set -eu
-          EXTRA=""
-          if [ -n "$OVERWRITE_UNITS" ]; then EXTRA="--overwrite-units $OVERWRITE_UNITS"; fi
+          set --
+          if [ -n "$OVERWRITE_UNITS" ]; then set -- --overwrite-units "$OVERWRITE_UNITS"; fi
           if [ "$MODE" = "apply" ]; then
-            python scripts/populate_resident_phone.py --apply --yes $EXTRA
+            python scripts/populate_resident_phone.py --apply --yes "$@"
           else
-            python scripts/populate_resident_phone.py $EXTRA
+            python scripts/populate_resident_phone.py "$@"
           fi
