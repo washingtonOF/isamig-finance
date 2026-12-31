@@ -1,5 +1,5 @@
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,writeBatch,serverTimestamp,Timestamp,collection,getDocs,query,limit} from 'firebase/firestore';
+import {doc,getDoc,setDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp,collection,getDocs,query,limit} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 const env=await initializeTestEnvironment({projectId:'demo-vinnas',firestore:{rules:readFileSync('firestore.rules','utf8')}});
 try{
@@ -38,6 +38,31 @@ const tests=[
  await setScope({enabled:true,authorizedUid:'a'});
  await assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')));
 }],
+['partial finance scope without fields denies',async()=>{
+ await setScope({});
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
+['partial finance scope without UID denies',async()=>{
+ await setScope({enabled:true});
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
+['partial finance scope without enabled denies',async()=>{
+ await setScope({authorizedUid:'a'});
+ await assertFails(getDoc(doc(a,'finance_units','102','months','2026-11')));
+}],
+['missing scope still bound by projection authorizedUid',async()=>{
+ await env.withSecurityRulesDisabled(c=>deleteDoc(doc(c.firestore(),'resident_projection_scopes','102')));
+ await assertSucceeds(getDoc(doc(a,'finance_units','102','months','2026-11')));
+ await assertFails(getDoc(doc(ctx('b'),'finance_units','102','months','2026-11')));
+}],
+['scope readable only by Master and never client-writable',async()=>{
+ await setScope({enabled:true,authorizedUid:'a'});
+ await assertSucceeds(getDoc(doc(masterCtx,'resident_projection_scopes','102')));
+ await assertFails(getDoc(doc(a,'resident_projection_scopes','102')));
+ await assertFails(getDoc(doc(adm,'resident_projection_scopes','102')));
+ await assertFails(setDoc(doc(adm,'resident_projection_scopes','102'),{enabled:true,authorizedUid:'adm'}));
+ await assertFails(setDoc(doc(masterCtx,'resident_projection_scopes','102'),{enabled:true,authorizedUid:'masteruid'}));
+}],
 ['other finance',()=>assertFails(getDoc(doc(a,'finance_units','103','months','2026-11')))],
 ['admin finance denied resident',()=>assertFails(getDoc(doc(a,'finance_admin','2026-11')))],
 ['admin finance allowed',()=>assertSucceeds(getDoc(doc(adm,'finance_admin','2026-11')))],
@@ -53,6 +78,10 @@ const tests=[
  }));
  await assertSucceeds(setDoc(request,{status:'pending',requestedAt:serverTimestamp(),requestedBy:'adm'},{merge:true}));
  await assertFails(setDoc(request,{status:'pending',requestedAt:serverTimestamp(),requestedBy:'a'},{merge:true}));
+}],
+['balance refresh only accepts the current singleton',async()=>{
+ await assertFails(setDoc(doc(adm,'balance_refresh_requests','spam'),{status:'pending',requestedAt:serverTimestamp(),requestedBy:'adm'}));
+ await assertSucceeds(setDoc(doc(masterCtx,'balance_refresh_requests','spam2'),{status:'pending',requestedBy:'masteruid',requestedAt:serverTimestamp()}));
 }],
 ['resident cannot request balance refresh',()=>assertFails(setDoc(doc(a,'balance_refresh_requests','current'),{
  status:'pending',requestedAt:serverTimestamp(),requestedBy:'a'
@@ -108,6 +137,14 @@ const tests=[
 ['IDOR notices list other denied',()=>assertFails(getDocs(collection(a,'unit_notices','103','messages')))],
 ['anonymous finance_public denied',()=>assertFails(getDoc(doc(anon,'finance_public','2026-11')))],
 ['unknown collection denied',()=>assertFails(getDoc(doc(a,'qualquer_colecao','x')))],
+['Master total: create edit with full CPF and delete any registry',async()=>{
+ const reg=doc(masterCtx,'residents','602');
+ await assertSucceeds(setDoc(reg,{owner:'Teste',responsible:'Teste',cpf:'00000000000',phone:'',email:'teste@example.test',occupation:'Desocupado',count:0,start:'',updatedBy:'masteruid',updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(reg,{owner:'Teste 2',responsible:'Teste',cpf:'00000000000',phone:'85999999999',email:'teste@example.test',occupation:'Desocupado',count:0,start:'',updatedBy:'masteruid',updatedAt:serverTimestamp()}));
+ await assertFails(deleteDoc(doc(adm,'residents','602')));
+ await assertSucceeds(deleteDoc(reg));
+ await assertSucceeds(getDoc(doc(masterCtx,'finance_units','103','months','2026-11')));
+}],
 ['upload fake pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','fake'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','fake'),{pdf:'bm90IHBkZg=='});await assertFails(batch.commit());}],
 ['upload oversized pdf rules denied',async()=>{const batch=writeBatch(adm);batch.set(doc(adm,'accountability_publications','big'),{title:'x',month:'2026-11',type:'pdf',publishedBy:'adm',publishedAt:serverTimestamp()});batch.set(doc(adm,'accountability_contents','big'),{pdf:'JVBERi0'+'A'.repeat(900001)});await assertFails(batch.commit());}],
 ['terms acceptance own create read reconsider and immutable history',async()=>{
@@ -132,6 +169,8 @@ const tests=[
  await assertFails(writeDecision(a,'a','accepted','a-extra-field',{unit:'102'}));
  await assertFails(writeDecision(ctx('a',false),'a','accepted','a-unverified'));
  await assertFails(writeDecision(anon,'a','accepted','anon'));
+ await assertFails(writeDecision(a,'a','declined','a-flip-decline'));
+ await assertFails(setDoc(doc(a,'terms_acceptance_events','a-orphan'),decision('a','accepted')));
  await assertSucceeds(getDoc(doc(masterCtx,'terms_acceptances','a')));
  await assertSucceeds(getDocs(collection(masterCtx,'terms_acceptances')));
  await assertSucceeds(getDoc(doc(masterCtx,'terms_acceptance_events','a-accepted')));

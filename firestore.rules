@@ -116,8 +116,9 @@ service cloud.firestore {
   // from the Vinas portal. The scheduled balance workflow (service account)
   // reads and marks them; it bypasses these rules.
   match /balance_refresh_requests/{id} {
+   // Singleton: the portal only ever writes 'current'; any other id is spam.
    allow get: if master() || administrative();
-   allow create: if (master() || administrative())
+   allow create: if master() || (id == 'current' && administrative())
      && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy'])
      && request.resource.data.keys().hasAll(['status','requestedAt','requestedBy'])
      && request.resource.data.status == 'pending'
@@ -126,7 +127,7 @@ service cloud.firestore {
    // The worker adds processedAt after a successful sync. Keep that
    // server-owned field unchanged while allowing an admin to request the
    // next refresh on the same singleton document.
-   allow update: if (master() || administrative())
+   allow update: if master() || (id == 'current' && administrative())
      && request.resource.data.keys().hasOnly(['status','requestedAt','requestedBy','processedAt'])
      && request.resource.data.keys().hasAll(['status','requestedAt','requestedBy'])
      && request.resource.data.get('processedAt', null) == resource.data.get('processedAt', null)
@@ -140,12 +141,23 @@ service cloud.firestore {
    allow get: if master() || approved();
    allow list, write: if false;
   }
+  // Scope docs are written only by the trusted projection sync. A scope
+  // that exists must explicitly enable this exact UID: missing fields deny
+  // (no permissive defaults). A unit with no scope doc yet still relies on
+  // own(u) plus the projection doc's authorizedUid binding above, so
+  // residents are not locked out before the sync backfills explicit scopes;
+  // requiring the doc can only follow a counts-only inventory proving every
+  // projected unit has one.
   function residentFinanceScope(u) {
    let path = /databases/$(database)/documents/resident_projection_scopes/$(u);
    return !exists(path) || (
-     get(path).data.get('enabled', true) == true &&
-     get(path).data.get('authorizedUid', request.auth.uid) == request.auth.uid
+     get(path).data.get('enabled', false) == true &&
+     get(path).data.get('authorizedUid', '') == request.auth.uid
    );
+  }
+  match /resident_projection_scopes/{u} {
+   allow get, list: if master();
+   allow write: if false;
   }
   match /resident_statement_quota/{uid} {
    function ownQuota() { return (master() || approved()) && request.auth.uid == uid; }
@@ -272,12 +284,26 @@ service cloud.firestore {
   match /terms_acceptances/{uid} {
    allow get: if master() || (verified() && request.auth.uid == uid);
    allow list: if master();
-   allow create, update: if verified() && validTermsDecision(request.resource.data, uid);
+   allow create: if verified() && validTermsDecision(request.resource.data, uid);
+   // Reconsidering a decline and accepting a new version stay allowed;
+   // silently flipping an acceptance to a decline for the same versions
+   // does not (revocation goes through the contact channel in the policy).
+   allow update: if verified() && validTermsDecision(request.resource.data, uid)
+     && !(resource.data.decision == 'accepted' && request.resource.data.decision == 'declined'
+       && resource.data.termsVersion == request.resource.data.termsVersion
+       && resource.data.privacyVersion == request.resource.data.privacyVersion);
    allow delete: if master();
   }
   match /terms_acceptance_events/{event} {
    allow get, list: if master();
-   allow create: if verified() && validTermsDecision(request.resource.data, request.auth.uid);
+   // History must pair with the current-state write in the same batch, so
+   // orphan or forged events cannot be planted without a matching decision.
+   allow create: if verified() && validTermsDecision(request.resource.data, request.auth.uid)
+     && existsAfter(/databases/$(database)/documents/terms_acceptances/$(request.auth.uid))
+     && getAfter(/databases/$(database)/documents/terms_acceptances/$(request.auth.uid)).data.decision == request.resource.data.decision
+     && getAfter(/databases/$(database)/documents/terms_acceptances/$(request.auth.uid)).data.termsVersion == request.resource.data.termsVersion
+     && getAfter(/databases/$(database)/documents/terms_acceptances/$(request.auth.uid)).data.privacyVersion == request.resource.data.privacyVersion
+     && getAfter(/databases/$(database)/documents/terms_acceptances/$(request.auth.uid)).data.decidedAt == request.resource.data.decidedAt;
    allow update, delete: if false;
   }
   match /{document=**} { allow read, write: if false; }
