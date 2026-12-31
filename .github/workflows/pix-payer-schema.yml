@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: pip install 'google-cloud-firestore>=2.19,<3' --only-binary=:all:
+      - run: pip install 'google-cloud-firestore>=2.19,<3' --only-binary=":all:"
       
       - run: |
           set -eu
