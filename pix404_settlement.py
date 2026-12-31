@@ -101,6 +101,27 @@ def name_matches(payer_name, resident_names):
     return False
 
 
+DIAG_TOKEN_HASHES = {
+    "fatima": "10c932ece8048a7386160bf1463a4db09c26613801369bd5d1d00a7ed6c001dd",
+    "holanda": "476657c3c8c68ce691d51a29f6761d4f6d82a883f0c6bf82c3345bd58648ca15",
+    "rebonato": "3f2ca86008c2ba00e525a7f08745ffc7996e1c858cbd7d16fe3bb5869c07b9b9",
+}
+
+
+def description_name_matches(description):
+    """Unambiguous name-in-description match: the Pix description must
+    carry fatima + rebonato + at least one more expected token. Extra
+    words are expected in bank descriptions, so containment (not subset)
+    is used, but three specific tokens together cannot be a coincidence.
+    """
+    hashes = {hashlib.sha256(t.encode()).hexdigest()
+              for t in _norm(description).split() if len(t) > 1}
+    present = hashes & EXPECTED_NAME_TOKEN_HASHES
+    return (DIAG_TOKEN_HASHES["fatima"] in present
+            and DIAG_TOKEN_HASHES["rebonato"] in present
+            and len(present) >= 3)
+
+
 def plan_settlements(entries, invoices, links, existing, *, today=None,
                      resident_names=None, other_resident_names=None):
     """Pure planner. Returns dict with matches/review/already/no_key counts.
@@ -146,9 +167,11 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
         if row.get("type") == "debit" and (
                 row.get("counterPartyKey") == payer
                 or (not row.get("counterPartyKey") and name_fallback_ok
-                    and name_matches(row.get("payerName")
-                                     or row.get("counterPartyName"),
-                                     resident_names))):
+                    and (name_matches(row.get("payerName")
+                                      or row.get("counterPartyName"),
+                                      resident_names)
+                         or description_name_matches(
+                             row.get("description", ""))))):
             reversal_days.append(day)
             continue
         if row.get("type") != "credit":
@@ -165,6 +188,9 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
                 row.get("payerName") or row.get("counterPartyName"),
                 resident_names):
             method = "payer_name"
+        elif name_fallback_ok and description_name_matches(
+                row.get("description", "")):
+            method = "description_name"
         else:
             result["pix_without_key"][day.strftime("%Y-%m")] += 1
             continue
@@ -245,6 +271,84 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
     return result
 
 
+# Diagnostic only (read-only): which fields do Pix credits actually carry?
+# Log lines show period/date/amount/type, field presence, lengths, token
+# counts and yes/no per expected token -- never a name or document.
+
+def _field_diag(value):
+    text = value if isinstance(value, str) else ""
+    return (1 if text.strip() else 0, len(text), len(_norm(text).split()))
+
+
+def diagnose_entries(entries):
+    rows = []
+    for row in entries or []:
+        if str(row.get("transactionType", "")).upper() != "PIX":
+            continue
+        if row.get("type") != "credit":
+            continue
+        day = _day(row.get("date"))
+        name_text = " ".join(str(row.get(k) or "") for k in
+                             ("payerName", "counterPartyName"))
+        hashes = {hashlib.sha256(t.encode()).hexdigest()
+                  for t in _norm(name_text).split()}
+        desc_hashes = {hashlib.sha256(t.encode()).hexdigest()
+                       for t in _norm(row.get("description", "")).split()}
+        rows.append({
+            "period": day.strftime("%Y-%m") if day else None,
+            "date": day.isoformat() if day else str(row.get("date"))[:10],
+            "amountCents": row.get("amountCents"),
+            "type": row.get("type"),
+            "transactionType": row.get("transactionType"),
+            "hasEntryId": bool(row.get("entryId")),
+            "hasCounterPartyKey": bool(row.get("counterPartyKey")),
+            "payerName": _field_diag(row.get("payerName")),
+            "counterPartyName": _field_diag(row.get("counterPartyName")),
+            "description": _field_diag(row.get("description")),
+            "tokens": {label: h in hashes
+                       for label, h in DIAG_TOKEN_HASHES.items()},
+            "descTokens": {label: h in desc_hashes
+                           for label, h in DIAG_TOKEN_HASHES.items()},
+            "matchStatus": row.get("matchStatus"),
+        })
+    rows.sort(key=lambda r: (r["date"] or "", r["amountCents"] or 0))
+    return rows
+
+
+def run_diagnose(db, *, today=None, months=12):
+    today = today or date.today()
+    entries, *_ = load_inputs(db, today, months)
+    rows = diagnose_entries(entries)
+    by_amount = Counter(r["amountCents"] for r in rows)
+    for amount in sorted(by_amount, key=lambda a: (a is None, a)):
+        print("pix404diag count_by_amount_cents", amount, by_amount[amount])
+    for r in rows:
+        print("pix404diag", r["period"], r["date"],
+              "amountCents", r["amountCents"], "type", r["type"],
+              "txType", r["transactionType"],
+              "entryId", int(r["hasEntryId"]),
+              "counterPartyKey", int(r["hasCounterPartyKey"]),
+              "payerName present/len/tokens", *r["payerName"],
+              "counterPartyName present/len/tokens", *r["counterPartyName"],
+              "description present/len/tokens", *r["description"],
+              "nameTokens", " ".join(
+                  f"{k}={'sim' if v else 'nao'}"
+                  for k, v in r["tokens"].items()),
+              "descTokens", " ".join(
+                  f"{k}={'sim' if v else 'nao'}"
+                  for k, v in r["descTokens"].items()),
+              "matchStatus", r["matchStatus"])
+    print("pix404diag counts pix_credits", len(rows),
+          "with_payerName", sum(r["payerName"][0] for r in rows),
+          "with_counterPartyName",
+          sum(r["counterPartyName"][0] for r in rows),
+          "with_counterPartyKey",
+          sum(r["hasCounterPartyKey"] for r in rows),
+          "amount_25000", by_amount.get(AMOUNT_CENTS, 0),
+          "mode diagnose")
+    return rows
+
+
 def periods_back(today, months=12):
     periods = []
     year, month = today.year, today.month
@@ -312,6 +416,32 @@ def run(db, *, apply=False, today=None, months=12):
           "already", len(plan["already"]), "review", len(plan["review"]),
           "mode", "apply" if apply else "dry-run")
     if not apply:
+        # Read-only evidence for the owner before any settlement: which
+        # fields the 2026 Pix credits carry and which 404 boletos of
+        # R$ 250 are still open, month by month. No names/documents.
+        for row in diagnose_entries(entries):
+            if row["amountCents"] == AMOUNT_CENTS:
+                print("pix404diag", row["period"], row["date"],
+                      "entryId", int(row["hasEntryId"]),
+                      "counterPartyKey", int(row["hasCounterPartyKey"]),
+                      "payerName present/len/tokens", *row["payerName"],
+                      "counterPartyName present/len/tokens",
+                      *row["counterPartyName"],
+                      "description present/len/tokens", *row["description"],
+                      "nameTokens", " ".join(
+                          f"{k}={'sim' if v else 'nao'}"
+                          for k, v in row["tokens"].items()),
+                      "descTokens", " ".join(
+                          f"{k}={'sim' if v else 'nao'}"
+                          for k, v in row["descTokens"].items()),
+                      "matchStatus", row["matchStatus"])
+        open_months = Counter(
+            str(inv.get("due_date"))[:7] for inv in invoices
+            if inv.get("total_amount") == AMOUNT_CENTS
+            and str(inv.get("status", "")).upper() in OPEN_STATUSES)
+        for period in sorted(open_months):
+            print("pix404 open_boleto_250", period, open_months[period])
+        print("pix404 open_boletos_250_total", sum(open_months.values()))
         return plan
     for match in plan["matches"]:
         ref = db.collection("finance_admin").document(
@@ -380,9 +510,12 @@ def main():
         project=info["project_id"],
         credentials=service_account.Credentials.from_service_account_info(info))
     today = datetime.now(ZoneInfo("America/Fortaleza")).date()
-    apply = os.environ.get("PIX404_MODE", "dry-run") == "apply"
+    mode = os.environ.get("PIX404_MODE", "dry-run")
     months = int(os.environ.get("PIX404_MONTHS", "12"))
-    run(db, apply=apply, today=today, months=months)
+    if mode == "diagnose":
+        run_diagnose(db, today=today, months=months)
+    else:
+        run(db, apply=mode == "apply", today=today, months=months)
 
 
 if __name__ == "__main__":

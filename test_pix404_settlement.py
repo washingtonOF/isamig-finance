@@ -172,3 +172,26 @@ def test_expected_name_partial_or_extra_never():
         plan = plan_settlements([pix_name(name)], [inv()], LINKS, {},
                                 resident_names=["Outra Pessoa Qualquer"])
         assert plan["matches"] == [], name
+
+def test_description_name_match_settles():
+    row = pix(); del row["counterPartyKey"]
+    row["description"] = "Pix recebido de Maria Fatima Holanda Rebonato"
+    plan = plan_settlements([row], [inv()], LINKS, {},
+                            resident_names=["Maria Fatima Holanda Rebonato"])
+    assert len(plan["matches"]) == 1
+    assert plan["matches"][0]["matchMethod"] == "description_name"
+
+def test_description_partial_name_never_matches():
+    row = pix(); del row["counterPartyKey"]
+    row["description"] = "Pix recebido de Fatima Silva"
+    plan = plan_settlements([row], [inv()], LINKS, {},
+                            resident_names=["Maria Fatima Holanda Rebonato"])
+    assert plan["matches"] == []
+
+def test_diagnose_entries_no_names():
+    from pix404_settlement import diagnose_entries
+    row = pix(); del row["counterPartyKey"]
+    row["payerName"] = "Maria Fatima Holanda Rebonato"
+    rows = diagnose_entries([row])
+    assert len(rows) == 1 and rows[0]["tokens"]["fatima"] is True
+    assert "Maria" not in str(rows) and "Rebonato" not in str(rows)
