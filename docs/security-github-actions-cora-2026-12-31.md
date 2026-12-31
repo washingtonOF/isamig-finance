@@ -84,6 +84,16 @@ Firestore alterada.
     `requestedAt` e o `mark-done` só conclui aquele pedido exato, em
     transação; pedido mais novo fica pendente para a próxima rodada.
     Testes em `test_balance_request_gate.py`.
+    Correção (Frente 2, PR rascunho — ainda não mergeado): na main, o
+    gate já capturava o `request_stamp`, mas o `cora-balance.yml`
+    chamava `--mark-done` sem o stamp e caía no caminho legado
+    incondicional, e o item 9 acima ainda tinha a interpolação
+    `github.event_name` no `run:` do gate. O PR passa o stamp por env
+    (`REQUEST_STAMP`), exige `--request-stamp` (sem fallback
+    incondicional), marca só após `success()` do sync e cobre normal,
+    pedido novo durante o sync, simultâneas, falha, reexecução, retry
+    e antiga+nova com testes simulados. Até o merge autorizado, o
+    comportamento em produção segue o da main.
 11. **Log de exceção do backfill** imprimia `str(exc)[:200]` em log
     público. Agora só tipo da exceção e código HTTP inteiro, como os
     demais syncs.
