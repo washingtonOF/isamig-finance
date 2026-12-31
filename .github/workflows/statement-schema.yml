@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: vinas-finance-writers
+  cancel-in-progress: false
 jobs:
   inspect:
     if: github.ref == 'refs/heads/main'
