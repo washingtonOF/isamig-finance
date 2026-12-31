@@ -256,6 +256,30 @@ service cloud.firestore {
      && ((master() && request.resource.data.unit == '204' && request.resource.data.role == 'master') || (approved() && request.resource.data.unit == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.unit && request.resource.data.role == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role));
    allow update, delete: if false;
   }
+
+  // Terms + Privacy acceptance: required on first access for every profile,
+  // including Master. Current state per user plus immutable decision history.
+  function validTermsDecision(d, uid) {
+   return d.keys().hasOnly(['uid','email','termsVersion','privacyVersion','decision','decidedAt'])
+     && d.keys().hasAll(['uid','email','termsVersion','privacyVersion','decision','decidedAt'])
+     && d.uid == uid && uid == request.auth.uid
+     && d.email == request.auth.token.email
+     && d.termsVersion is string && d.termsVersion.matches('^[0-9]+[.][0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+     && d.privacyVersion is string && d.privacyVersion.matches('^[0-9]+[.][0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+     && d.decision in ['accepted','declined']
+     && d.decidedAt == request.time;
+  }
+  match /terms_acceptances/{uid} {
+   allow get: if master() || (verified() && request.auth.uid == uid);
+   allow list: if master();
+   allow create, update: if verified() && validTermsDecision(request.resource.data, uid);
+   allow delete: if master();
+  }
+  match /terms_acceptance_events/{event} {
+   allow get, list: if master();
+   allow create: if verified() && validTermsDecision(request.resource.data, request.auth.uid);
+   allow update, delete: if false;
+  }
   match /{document=**} { allow read, write: if false; }
  }
 }
