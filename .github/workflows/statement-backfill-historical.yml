@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: statement-backfill-historical
+  group:  vinas-finance-writers
   cancel-in-progress: false
 jobs:
   backfill:
