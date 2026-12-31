@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cora-history
+  group: vinas-finance-writers
   cancel-in-progress: false
 jobs:
   history:
