@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pix-404-settlement
+  group:  vinas-finance-writers
   cancel-in-progress: false
 jobs:
   settle:
