@@ -6,13 +6,13 @@ permissions:
 jobs:
   inventory:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: pip install 'firebase-admin>=6,<8'
+      - run: pip install 'firebase-admin>=6,<8' --only-binary=:all:
       - name: Check unit eligibility
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
