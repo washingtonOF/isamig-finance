@@ -47,6 +47,13 @@ def test_actions_pinned_to_full_sha():
 def test_no_pull_request_target_or_artifact_upload():
     for name, text in _workflows().items():
         assert "pull_request_target" not in text, name
+        if name == "firestore-backup.yml":
+            # Sole exception, approved 2027-01-01: the artifact is the
+            # AES-256-GCM encrypted backup only. Plaintext never touches
+            # disk, and the upload path is pinned to the .enc file.
+            assert "path: backup.enc" in text, name
+            assert "retention-days: 35" in text, name
+            continue
         # Public repo: artifacts are downloadable by any GitHub account.
         assert "upload-artifact" not in text, name
 
