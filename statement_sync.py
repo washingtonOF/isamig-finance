@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from hashlib import sha256
 from datetime import date, datetime, timedelta
@@ -59,12 +60,77 @@ def _parse_boundary_date(value):
         return None
 
 
+_HEADER_NAME_KEYS = ("businessName", "legalName", "companyName", "name", "business_name")
+_HEADER_DOCUMENT_KEYS = (
+    "businessDocument", "document", "documentNumber", "taxId", "cnpj", "cpf",
+    "business_document",
+)
+
+
+def _header_value(header, keys):
+    for key in keys:
+        if key in header and header[key] not in (None, ""):
+            return header[key]
+    return None
+
+
+def _document_digits(value):
+    """Digits of a CPF/CNPJ given as text, number or nested document dict."""
+    if isinstance(value, dict):
+        value = value.get("identity") or value.get("number") or value.get("value")
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, int):
+        digits = str(value)
+        # A numeric document loses leading zeros; restore the canonical
+        # length only when exactly one zero could have been dropped.
+        if len(digits) in (10, 13):
+            digits = "0" + digits
+        return digits if len(digits) in (11, 14) else ""
+    if not isinstance(value, str):
+        return ""
+    if not re.fullmatch(r"[\d.\-/ ]+", value.strip()):
+        return ""
+    digits = re.sub(r"\D", "", value)
+    return digits if len(digits) in (11, 14) else ""
+
+
 def _document_digits_ok(value):
     """Accept a CPF/CNPJ with or without punctuation; reject anything else."""
-    if not isinstance(value, str):
-        return False
-    digits = value.replace(".", "").replace("/", "").replace("-", "").strip()
-    return digits.isdigit() and len(digits) in (11, 14)
+    return bool(_document_digits(value))
+
+
+def _header_format_diagnostic(header):
+    """Schema-only description of the statement header, never its values.
+
+    Key names and value shapes (type, length, digit/token counts) are safe
+    to log and show which field names the bank actually sent when an empty
+    statement is rejected, without exposing account identity.
+    """
+    if not isinstance(header, dict):
+        return f"header_type={type(header).__name__}"
+    keys = sorted(
+        key for key in header
+        if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_]{1,40}", key)
+    )
+    name = _header_value(header, _HEADER_NAME_KEYS)
+    document = _header_value(header, _HEADER_DOCUMENT_KEYS)
+    if isinstance(document, dict):
+        document = document.get("identity") or document.get("number") or document.get("value")
+    name_shape = (
+        f"str:len{len(name.strip())}:tokens{len(name.split())}"
+        if isinstance(name, str) else type(name).__name__
+    )
+    if isinstance(document, str):
+        doc_shape = f"str:digits{sum(ch.isdigit() for ch in document)}"
+    elif isinstance(document, int) and not isinstance(document, bool):
+        doc_shape = f"int:digits{len(str(abs(document)))}"
+    else:
+        doc_shape = type(document).__name__
+    return (
+        f"header_keys={'+'.join(keys) or 'none'};"
+        f"name_shape={name_shape};document_shape={doc_shape}"
+    )
 
 
 def _empty_statement_checks(response, requested_start=None, requested_end=None):
@@ -118,11 +184,13 @@ def _empty_statement_checks(response, requested_start=None, requested_end=None):
         and abs(closing) <= 9007199254740991
         and opening == closing
     )
+    header_name = _header_value(header, _HEADER_NAME_KEYS)
     checks["header_name_ok"] = (
-        isinstance(header.get("businessName"), str)
-        and bool(header["businessName"].strip())
+        isinstance(header_name, str) and bool(header_name.strip())
     )
-    checks["header_document_ok"] = _document_digits_ok(header.get("businessDocument"))
+    checks["header_document_ok"] = _document_digits_ok(
+        _header_value(header, _HEADER_DOCUMENT_KEYS)
+    )
     aggregations = response.get("aggregations")
     checks["aggregations_ok"] = aggregations is None or (
         isinstance(aggregations, dict)
@@ -152,9 +220,10 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
         elif isinstance(response, dict) and response.get("entries") is None:
             checks = _empty_statement_checks(response, start, end)
             detail = ",".join(f"{name}={int(ok)}" for name, ok in sorted(checks.items()))
+            header = response.get("header") if isinstance(response, dict) else None
             raise ValueError(
                 "Unexpected collection schema: entries_type=NoneType; "
-                f"empty_checks={detail}"
+                f"empty_checks={detail}; {_header_format_diagnostic(header)}"
             )
         def balance(key):
             obj=response.get(key) if isinstance(response,dict) else None
