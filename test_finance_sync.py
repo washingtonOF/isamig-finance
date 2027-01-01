@@ -315,3 +315,48 @@ def test_cora_null_entries_with_nonzero_aggregations_or_wrong_types_remain_block
     for bank in banks:
         with pytest.raises(ValueError, match="Unexpected collection schema"):
             build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
+
+
+def test_cora_empty_alternative_header_keys_are_accepted():
+    for header in (
+        {"legalName": "Conta de teste", "taxId": "12345678000199"},
+        {"name": "Conta de teste", "document": {"identity": "12345678000199"}},
+        {"business_name": "Conta de teste", "business_document": "12 345 678 0001 99"},
+        {"companyName": "Conta de teste", "cnpj": 12345678000199},
+    ):
+        payload = build_statement(
+            _empty_bank(header=header), "2027-01-01", "2027-01-01", {}, {}, {}
+        )
+        assert payload["statementEntries"] == []
+
+
+def test_cora_empty_header_rejection_diagnostic_shows_format_without_values():
+    import pytest
+
+    bank = _empty_bank(header={
+        "accountHolder": "Nome Secreto da Conta",
+        "accountDocument": "12.345.678/0001-99",
+    })
+    with pytest.raises(ValueError, match="empty_checks=") as excinfo:
+        build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
+    message = str(excinfo.value)
+    assert "header_name_ok=0" in message
+    assert "header_document_ok=0" in message
+    assert "header_keys=accountDocument+accountHolder" in message
+    assert "Nome Secreto" not in message
+    assert "12345678" not in message and "0001" not in message
+
+
+def test_cora_empty_missing_or_wrong_header_still_blocked():
+    import pytest
+
+    banks = (
+        _empty_bank(header={}),
+        _empty_bank(header={"businessName": "Conta", "businessDocument": "123"}),
+        _empty_bank(header={"businessName": "Conta", "businessDocument": 123}),
+        _empty_bank(header={"businessName": "   ", "businessDocument": "12345678000199"}),
+        _empty_bank(header={"businessName": "Conta", "businessDocument": "12.345.678/0001-9A"}),
+    )
+    for bank in banks:
+        with pytest.raises(ValueError, match="Unexpected collection schema"):
+            build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
