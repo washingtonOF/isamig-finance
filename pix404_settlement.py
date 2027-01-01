@@ -15,7 +15,7 @@ import os
 import json
 import unicodedata
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 UNIT = "404"
 AMOUNT_CENTS = 25000
@@ -23,6 +23,14 @@ WINDOW_BEFORE_DAYS = 45
 WINDOW_AFTER_DAYS = 15
 OPEN_STATUSES = {"OPEN", "PENDING", "LATE", "OVERDUE"}
 REVERSAL_WORDS = ("md06", "estorno", "devolucao", "refund", "reversal")
+# Owner-confirmed Pix instants for unit 404 (America/Fortaleza), provided
+# 2026-12-31 after the synced statement carried no usable payer identity
+# for these two credits: 2026-11-03 08:12 and 2026-12-01 12:45, both
+# R$ 250.00. Exact minute + amount + uniqueness is the identification;
+# a different minute, a duplicate at the same minute, or a conflicting
+# document key never settles through this path.
+OWNER_CONFIRMED_PIX_MINUTES = {"2026-11-03T08:12", "2026-12-01T12:45"}
+FORTALEZA = timezone(timedelta(hours=-3))
 
 
 def _norm(text):
@@ -42,6 +50,20 @@ def _day(value):
         return date.fromisoformat(str(value)[:10])
     except (TypeError, ValueError):
         return None
+
+
+def _pix_minute(row):
+    """Fortaleza minute key (YYYY-MM-DDTHH:MM) from transactionAt."""
+    raw = row.get("transactionAt")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        stamp = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(FORTALEZA)
+    return stamp.strftime("%Y-%m-%dT%H:%M")
 
 
 def receipt_key(entry_id):
@@ -181,6 +203,15 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
             if isinstance(doc.get("receiptKey"), str):
                 settled_receipts[doc["receiptKey"]] = period
 
+    confirmed_counts = Counter(
+        _pix_minute(row) for row in entries
+        if str(row.get("transactionType", "")).upper() == "PIX"
+        and row.get("type") == "credit"
+        and row.get("amountCents") == AMOUNT_CENTS
+        and row.get("entryId")
+        and _pix_minute(row) in OWNER_CONFIRMED_PIX_MINUTES
+        and not any(w in _norm(row.get("description", ""))
+                    for w in REVERSAL_WORDS))
     pix_rows, reversal_days = [], []
     for row in entries:
         if row.get("transactionType", "").upper() != "PIX":
@@ -210,6 +241,15 @@ def plan_settlements(entries, invoices, links, existing, *, today=None,
             if row["counterPartyKey"] != payer:
                 continue
             method = "document_key"
+        elif (_pix_minute(row) in OWNER_CONFIRMED_PIX_MINUTES
+              and confirmed_counts[_pix_minute(row)] == 1):
+            method = "owner_confirmed_timestamp"
+        elif _pix_minute(row) in OWNER_CONFIRMED_PIX_MINUTES:
+            result["review"].append({
+                "period": day.strftime("%Y-%m"),
+                "pixDate": day.isoformat(),
+                "reason": "ambiguous_owner_timestamp"})
+            continue
         elif name_fallback_ok and name_matches(
                 row.get("payerName") or row.get("counterPartyName"),
                 resident_names):

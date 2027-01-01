@@ -222,3 +222,36 @@ def test_abbreviated_pix_name_payer_and_description():
         plan = plan_settlements([row], [inv()], LINKS, {},
                                 resident_names=["Outra Pessoa Qualquer"])
         assert plan["matches"] == [], desc
+
+
+def pix_owner_ts(entry, stamp, day):
+    row = pix(entry=entry, day=day); del row["counterPartyKey"]
+    row["transactionAt"] = stamp
+    return row
+
+def test_owner_confirmed_timestamps_settle_nov_dec():
+    rows = [pix_owner_ts("n1", "2026-11-03T08:12:00-03:00", "2026-11-03"),
+            pix_owner_ts("d1", "2026-12-01T12:45:31-03:00", "2026-12-01")]
+    invs = [inv("i-nov", "2026-11-01"), inv("i-dec", "2026-12-01")]
+    plan = plan_settlements(rows, invs, LINKS, {},
+                            resident_names=["Outra Pessoa Qualquer"])
+    assert [m["period"] for m in plan["matches"]] == ["2026-11", "2026-12"]
+    assert all(m["matchMethod"] == "owner_confirmed_timestamp"
+               for m in plan["matches"])
+
+def test_owner_timestamp_wrong_minute_or_duplicate_never():
+    wrong = pix_owner_ts("w1", "2026-11-03T08:13:00-03:00", "2026-11-03")
+    plan = plan_settlements([wrong], [inv("i-nov", "2026-11-01")], LINKS, {})
+    assert plan["matches"] == []
+    dup = [pix_owner_ts("a", "2026-12-01T12:45:00-03:00", "2026-12-01"),
+           pix_owner_ts("b", "2026-12-01T12:45:40-03:00", "2026-12-01")]
+    plan = plan_settlements(dup, [inv("i-dec", "2026-12-01")], LINKS, {})
+    assert plan["matches"] == []
+    assert any(r["reason"] == "ambiguous_owner_timestamp"
+               for r in plan["review"])
+
+def test_owner_timestamp_conflicting_document_key_never():
+    row = pix_owner_ts("k1", "2026-11-03T08:12:00-03:00", "2026-11-03")
+    row["counterPartyKey"] = "c" * 64
+    plan = plan_settlements([row], [inv("i-nov", "2026-11-01")], LINKS, {})
+    assert plan["matches"] == []
