@@ -45,6 +45,93 @@ def local_payment_day(value):
     return None
 
 
+def _parse_boundary_date(value):
+    """Parse a Cora boundary date given as a date or an ISO datetime."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+    except ValueError:
+        return None
+
+
+def _document_digits_ok(value):
+    """Accept a CPF/CNPJ with or without punctuation; reject anything else."""
+    if not isinstance(value, str):
+        return False
+    digits = value.replace(".", "").replace("/", "").replace("-", "").strip()
+    return digits.isdigit() and len(digits) in (11, 14)
+
+
+def _empty_statement_checks(response, requested_start=None, requested_end=None):
+    """Boolean corroboration checks for a null-entries statement.
+
+    Values are never included, so the result is safe to log when an empty
+    statement is rejected: it names which check failed without exposing
+    balances, dates or account identity.
+    """
+    checks = {
+        "entries_null": False,
+        "boundaries_dict": False,
+        "dates_ok": False,
+        "balances_equal_int": False,
+        "header_name_ok": False,
+        "header_document_ok": False,
+        "aggregations_ok": False,
+    }
+    if not isinstance(response, dict):
+        return checks
+    checks["entries_null"] = response.get("entries") is None
+    start = response.get("start")
+    end = response.get("end")
+    header = response.get("header")
+    if not all(isinstance(item, dict) for item in (start, end, header)):
+        return checks
+    checks["boundaries_dict"] = True
+
+    start_date = start.get("date")
+    end_date = end.get("date")
+    if start_date in ("", None) and end_date in ("", None):
+        checks["dates_ok"] = True
+    else:
+        parsed_start = _parse_boundary_date(start_date)
+        parsed_end = _parse_boundary_date(end_date)
+        req_start = _parse_boundary_date(requested_start)
+        req_end = _parse_boundary_date(requested_end)
+        if None not in (parsed_start, parsed_end, req_start, req_end):
+            # The opening balance may be dated the day before the period.
+            checks["dates_ok"] = (
+                parsed_start <= parsed_end
+                and req_start - timedelta(days=1) <= parsed_start <= req_end
+                and req_start <= parsed_end <= req_end
+            )
+
+    opening = start.get("balance")
+    closing = end.get("balance")
+    checks["balances_equal_int"] = (
+        type(opening) is int and type(closing) is int
+        and abs(opening) <= 9007199254740991
+        and abs(closing) <= 9007199254740991
+        and opening == closing
+    )
+    checks["header_name_ok"] = (
+        isinstance(header.get("businessName"), str)
+        and bool(header["businessName"].strip())
+    )
+    checks["header_document_ok"] = _document_digits_ok(header.get("businessDocument"))
+    aggregations = response.get("aggregations")
+    checks["aggregations_ok"] = aggregations is None or (
+        isinstance(aggregations, dict)
+        and aggregations.get("creditTotal") == 0
+        and aggregations.get("debitTotal") == 0
+    )
+    return checks
+
+
 def _is_confirmed_empty_statement(response, requested_start=None, requested_end=None):
     """Accept a null entries collection only when the bank confirms no movement.
 
@@ -53,52 +140,7 @@ def _is_confirmed_empty_statement(response, requested_start=None, requested_end=
     empty shape. In either case, balances and account identity must corroborate
     the empty result; a null collection alone is never treated as empty.
     """
-    if not isinstance(response, dict):
-        return False
-    start = response.get("start")
-    end = response.get("end")
-    header = response.get("header")
-    if not all(isinstance(item, dict) for item in (start, end, header)):
-        return False
-
-    start_date = start.get("date")
-    end_date = end.get("date")
-    blank_dates = start_date in ("", None) and end_date in ("", None)
-    if not blank_dates:
-        if not isinstance(start_date, str) or not isinstance(end_date, str):
-            return False
-        try:
-            parsed_start = date.fromisoformat(start_date)
-            parsed_end = date.fromisoformat(end_date)
-            if parsed_start > parsed_end:
-                return False
-            if requested_start is None or requested_end is None:
-                return False
-            if not (date.fromisoformat(requested_start) <= parsed_start
-                    and parsed_end <= date.fromisoformat(requested_end)):
-                return False
-        except (TypeError, ValueError):
-            return False
-
-    opening = start.get("balance")
-    closing = end.get("balance")
-    if (type(opening) is not int or type(closing) is not int
-            or abs(opening) > 9007199254740991
-            or abs(closing) > 9007199254740991 or opening != closing):
-        return False
-    if not isinstance(header.get("businessName"), str) or not header["businessName"].strip():
-        return False
-    document = header.get("businessDocument")
-    if not isinstance(document, str) or not document.isdigit():
-        return False
-    aggregations = response.get("aggregations")
-    if aggregations is not None:
-        if not isinstance(aggregations, dict):
-            return False
-        if aggregations.get("creditTotal") != 0 or aggregations.get("debitTotal") != 0:
-            return False
-    return response.get("entries") is None
-
+    return all(_empty_statement_checks(response, requested_start, requested_end).values())
 
 def build_statement(client, start, end, invoices, payers, links, link_dates=None, attributions=None, settlements=None):
     boundaries=[]
@@ -107,6 +149,13 @@ def build_statement(client, start, end, invoices, payers, links, link_dates=None
         if _is_confirmed_empty_statement(response, start, end):
             response = dict(response)
             response["entries"] = []
+        elif isinstance(response, dict) and response.get("entries") is None:
+            checks = _empty_statement_checks(response, start, end)
+            detail = ",".join(f"{name}={int(ok)}" for name, ok in sorted(checks.items()))
+            raise ValueError(
+                "Unexpected collection schema: entries_type=NoneType; "
+                f"empty_checks={detail}"
+            )
         def balance(key):
             obj=response.get(key) if isinstance(response,dict) else None
             value=obj.get("balance") if isinstance(obj,dict) else None

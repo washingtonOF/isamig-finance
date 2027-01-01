@@ -250,3 +250,68 @@ def test_unknown_statement_error_is_redacted():
         ValueError("private payer data and bank payload")
     )
     assert output == "invalid bank data"
+
+
+def _empty_bank(**overrides):
+    payload = {
+        "start": {"date": "2027-01-01", "balance": 12500},
+        "end": {"date": "2027-01-01", "balance": 12500},
+        "entries": None,
+        "aggregations": None,
+        "header": {"businessName": "Conta de teste", "businessDocument": "12345678000199"},
+    }
+    payload.update(overrides)
+
+    class Bank:
+        def statement(self, start, end, page=1):
+            return payload
+
+    return Bank()
+
+
+def test_cora_empty_single_day_period_is_accepted():
+    payload = build_statement(_empty_bank(), "2027-01-01", "2027-01-01", {}, {}, {})
+    assert payload["statementEntries"] == []
+    assert payload["reconciliation"]["status"] == "matched"
+
+
+def test_cora_empty_opening_balance_dated_day_before_is_accepted():
+    bank = _empty_bank(start={"date": "2026-12-31", "balance": 12500})
+    payload = build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
+    assert payload["statementEntries"] == []
+
+
+def test_cora_empty_datetime_boundaries_and_formatted_document_are_accepted():
+    bank = _empty_bank(
+        start={"date": "2027-01-01T00:00:00", "balance": 12500},
+        end={"date": "2027-01-01T23:59:59", "balance": 12500},
+        header={"businessName": "Conta de teste", "businessDocument": "12.345.678/0001-99"},
+    )
+    payload = build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
+    assert payload["statementEntries"] == []
+
+
+def test_cora_empty_rejection_reports_boolean_checks_without_values():
+    import pytest
+
+    bank = _empty_bank(end={"date": "2027-01-01", "balance": 12600})
+    with pytest.raises(ValueError, match="empty_checks=") as excinfo:
+        build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
+    message = str(excinfo.value)
+    assert "balances_equal_int=0" in message
+    assert "12500" not in message and "12600" not in message
+
+
+def test_cora_null_entries_with_nonzero_aggregations_or_wrong_types_remain_blocked():
+    import pytest
+
+    banks = (
+        _empty_bank(aggregations={"creditTotal": 100, "debitTotal": 0}),
+        _empty_bank(aggregations="none"),
+        _empty_bank(entries={"id": "x"}),
+        _empty_bank(header={"businessName": "Conta", "businessDocument": "abc"}),
+        _empty_bank(start={"date": "2026-12-30", "balance": 12500}),
+    )
+    for bank in banks:
+        with pytest.raises(ValueError, match="Unexpected collection schema"):
+            build_statement(bank, "2027-01-01", "2027-01-01", {}, {}, {})
